@@ -1153,6 +1153,153 @@ AILS = {
 }
 
 
+# What a creature is weak to and strong against: one picture for each `DamageType`, a broken guard
+# and a whole one to lead the two rows, and the marks laid over what heals it or does nothing.
+def weak_spot(p):
+    p.poly([(3, 3), (21, 3), (21, 12), (12, 22), (3, 12)], (206, 92, 84))
+    p.poly([(6, 6), (18, 6), (18, 11), (12, 18), (6, 11)], (244, 186, 140))
+    for a, b in (((14, 1), (9, 8)), ((9, 8), (15, 12)), ((15, 12), (11, 23))):
+        p.line(*a, *b, 2.4, [INK] * 5)
+
+
+def strong_against(p):
+    p.poly([(3, 3), (21, 3), (21, 12), (12, 22), (3, 12)], (84, 132, 206))
+    p.poly([(6, 6), (18, 6), (18, 11), (12, 18), (6, 11)], (186, 214, 246))
+
+
+def mark_heals(p):
+    p.line(18, 12, 18, 23, 3.4, (88, 232, 112))
+    p.line(12.5, 17.5, 23.5, 17.5, 3.4, (88, 232, 112))
+
+
+def mark_nothing(p):
+    p.line(2, 2, 22, 22, 2.8, (240, 84, 76))
+
+
+def harm_blunt(p):
+    p.line(3, 21, 12, 12, 3.4, HAFT)
+    for x, y in ((15, 2), (21, 8), (9, 8), (15, 14), (10, 3), (20, 13), (20, 3)):
+        p.ball(x, y, 2, 2, STEEL, False)
+    p.ball(15, 8, 5.6, 5.6, (150, 158, 178))
+
+
+def harm_slash(p):
+    for x, n in ((0, 0), (6, 2), (12, 0)):
+        p.poly([(x + 9, 2 + n), (x + 7, 12), (x + 1, 22 - n), (x + 3, 11)], (236, 240, 248))
+
+
+def harm_pierce(p):
+    p.line(3, 21, 15, 9, 2.6, HAFT)
+    p.poly([(22, 2), (19, 13), (15, 9), (11, 5)], (206, 216, 232))
+    for x, y in ((1, 18), (3.5, 15.5)):
+        p.line(x, y, x + 1, y + 4, 2, (226, 92, 78))
+        p.line(x + 1, y + 4, x + 5, y + 5, 2, (226, 92, 78))
+
+
+def harm_water(p):
+    p.poly([(12, 1), (18, 10), (6, 10)], (72, 148, 236))
+    p.ball(12, 14.5, 7.4, 7.4, (72, 148, 236))
+
+
+def harm_ice(p):
+    c = (156, 222, 250)
+    for i in range(3):
+        a = math.radians(30 + 60 * i)
+        u, v = math.cos(a), math.sin(a)
+        p.line(12 - u * 10, 12 - v * 10, 12 + u * 10, 12 + v * 10, 2.2, c)
+        for s in (-1, 1):
+            for t in (-0.7, 0.7):
+                q = a + t
+                x, y = 12 + s * u * 5, 12 + s * v * 5
+                p.line(x, y, x + s * math.cos(q) * 4.4, y + s * math.sin(q) * 4.4, 1.8, c)
+
+
+def flame(outer, inner):
+    def d(p):
+        p.poly([(13, 1), (17, 7), (20, 12), (20, 17), (16, 22), (8, 22), (4, 17), (4, 12), (7, 7), (9, 11), (11, 7)], outer)
+        p.poly([(12, 11), (16, 16), (15, 20), (9, 20), (8, 16)], inner)
+    return d
+
+
+def harm_infernal(p):
+    for m in (lambda x: x, lambda x: 24 - x):
+        p.poly([(m(8), 11), (m(3), 9), (m(1), 2), (m(6), 6), (m(11), 8)], (224, 206, 176))
+    p.poly([(5, 9), (19, 9), (19, 16), (12, 23), (5, 16)], (176, 24, 40))
+    for x in (8, 14):
+        p.poly([(x, 12), (x + 3, 12), (x + 3, 15), (x, 15)], [(255, 214, 96)] * 5)
+
+
+def harm_lightning(p):
+    p.poly([(14, 1), (5, 13), (11, 13), (8, 23), (20, 9), (13, 9), (18, 1)], (255, 222, 78))
+
+
+def harm_wind(p):
+    c = (178, 236, 214)
+    p.line(2, 9, 14, 9, 2.4, c)
+    p.loop(14, 6, 4, 2.2, c, -160, 90)
+    p.line(2, 14, 18, 14, 2.4, c)
+    p.loop(17, 17.5, 4, 2.2, c, -90, 150)
+    p.line(4, 19, 11, 19, 2.4, c)
+
+
+def harm_earth(p):
+    p.poly([(1, 21), (7, 9), (12, 14), (14, 21)], (128, 92, 62))
+    p.poly([(7, 21), (12, 6), (16, 2), (20, 9), (23, 21)], (168, 122, 78))
+
+
+def harm_poison(p):
+    c = (132, 214, 84)
+    p.ball(12, 9.5, 8.5, 7.8, c)
+    p.poly([(7, 14), (17, 14), (16, 22), (8, 22)], c)
+    for x in (8.5, 15.5):
+        p.ball(x, 10.5, 2.4, 2.8, [INK] * 5, False)
+    for x in (10, 13):
+        p.poly([(x, 18), (x + 1, 18), (x + 1, 22), (x, 22)], [INK] * 5)
+
+
+def harm_celestial(p):
+    for i in range(8):
+        a, r = math.radians(45 * i), 11 if i % 2 == 0 else 8.5
+        u, v = math.cos(a), math.sin(a)
+        p.poly([(12 + u * r, 12 + v * r), (12 - v * 2.6, 12 + u * 2.6), (12 + v * 2.6, 12 - u * 2.6)], (255, 214, 110))
+    p.ball(12, 12, 4.6, 4.6, (255, 246, 206))
+
+
+def harm_shadow(p):
+    for y in range(N):
+        for x in range(N):
+            u, v = x + 0.5, y + 0.5
+            if math.hypot(u - 11, v - 12) <= 10 and math.hypot(u - 15.5, v - 9.5) > 8:
+                p.dot(x, y, ramp((134, 88, 206))[3 if u + v < 14 else 2 if u + v < 27 else 1])
+
+
+def harm_mind(p):
+    c = (246, 146, 186)
+    for x, y, r in ((7, 9, 5), (17, 9, 5), (6, 14, 4.6), (18, 14, 4.6), (12, 7, 5), (12, 15, 5)):
+        p.ball(x, y, r, r, c, False)
+    p.line(12, 3, 12, 20, 1.6, [ramp(c)[0]] * 5)
+    for a, b in (((5, 10), (9, 8)), ((6, 15), (9, 13)), ((15, 8), (19, 10)), ((15, 13), (18, 15))):
+        p.line(*a, *b, 1.4, [ramp(c)[1]] * 5)
+
+
+def harm_ethereal(p):
+    c = (150, 226, 240)
+    p.ball(12, 19, 2.4, 2.4, c, False)
+    p.poly([(9, 5), (15, 5), (17, 13), (19, 18), (5, 18), (7, 13)], c)
+    p.ball(12, 4, 2, 2, c, False)
+    for turn in (-40, 140):
+        p.loop(12, 11, 11.2, 1.6, (222, 246, 250), turn, turn + 80)
+
+
+HARMS = {
+    "ui_weak": weak_spot, "ui_strong": strong_against, "mark_heals": mark_heals, "mark_nothing": mark_nothing,
+    "harm_blunt": harm_blunt, "harm_slash": harm_slash, "harm_pierce": harm_pierce, "harm_water": harm_water,
+    "harm_ice": harm_ice, "harm_fire": flame((244, 104, 40), (255, 222, 104)), "harm_lightning": harm_lightning,
+    "harm_wind": harm_wind, "harm_earth": harm_earth, "harm_poison": harm_poison, "harm_infernal": harm_infernal,
+    "harm_celestial": harm_celestial, "harm_shadow": harm_shadow, "harm_mind": harm_mind, "harm_ethereal": harm_ethereal,
+}
+
+
 ITEMS = {
     "elite_eye": elite_eye, "red_draw": red_draw,
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
@@ -1186,6 +1333,7 @@ ITEMS = {
     "arrow_up": arrow(0), "arrow_right": arrow(1), "arrow_down": arrow(2), "arrow_left": arrow(3),
     "cond_journey": cond_journey, "cond_carry": cond_carry, "cond_not_naive": cond_not_naive, "cond_only_reds": cond_only_reds,
     **AILS,
+    **HARMS,
     **{f"{style}_{verb}": draw for style, look in LOOKS.items() for verb, draw in look["icons"].items()},
 }
 

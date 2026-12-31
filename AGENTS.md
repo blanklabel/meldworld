@@ -1464,7 +1464,7 @@ rows of pixels out of it, so the feet stay put and nothing is resampled; `CharSp
 which. Never scale a body's quad to make it breathe: the ring, the badges and the turn bar follow it.
 A new sprite set can come with a grey ground shadow painted in, under the one the game casts:
 `client/scripts/drop_painted_shadows.py` takes it out. The conditions over a fighter's head are cells
-on the item sheet (`ail_*`), and a new one needs its own.
+on the item sheet (`ail_*`), and a new one needs its own. So does a new kind of damage (`harm_*`).
 
 **THE MENUS ARE TIMBER, BRASS AND PARCHMENT, AND THINGS ARE PICTURES FIRST** (`DG-71`). Every
 surface is a nine-slice picture drawn by `client/scripts/make_menu_art.py` (`glass::Skin`), and

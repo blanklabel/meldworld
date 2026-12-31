@@ -3341,21 +3341,24 @@ fn party_keys(party_classes: &HashMap<String, Vec<CharacterClass>>, pid: &str) -
     party_classes.get(pid).map(|c| c.iter().map(|c| meld_run::class_key(*c)).collect()).unwrap_or_default()
 }
 
-/// The `:weak:<types>` marker a Hunter reads over a delve boss (`CL-4`): every damage type its
-/// profile takes more than full damage from, worst first. Read off
+/// What a Hunter reads over a delve boss (`CL-4`): `:weak:<types>`, worst first, then what it is
+/// strong against, `:resist:`, `:immune:` and `:heals:`, strongest first. Read off
 /// `creature_damage_modifiers`, the same profile `meld-run` builds the boss's fighter with, so
-/// the plate and the fight cannot disagree. Empty when it fears nothing.
-fn weak_marker(kind: &str) -> String {
-    let mut weak: Vec<(meld_proto::DamageType, f64)> = meld_world::abilities::creature_damage_modifiers(kind)
-        .into_iter()
-        .filter(|(_, m)| *m > 1.0)
-        .collect();
-    if weak.is_empty() {
-        return String::new();
-    }
-    weak.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let names: Vec<String> = weak.iter().map(|(t, _)| format!("{t:?}").to_lowercase()).collect();
-    format!(":weak:{}", names.join(","))
+/// the plate and the fight cannot disagree. A list with nothing in it is left out.
+fn profile_marker(kind: &str) -> String {
+    let mut profile = meld_world::abilities::creature_damage_modifiers(kind);
+    profile.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let list = |key: &str, types: Vec<&(meld_proto::DamageType, f64)>| {
+        let names: Vec<String> = types.iter().map(|(t, _)| t.to_wire().to_lowercase()).collect();
+        if names.is_empty() { String::new() } else { format!(":{key}:{}", names.join(",")) }
+    };
+    [
+        list("weak", profile.iter().rev().filter(|(_, m)| *m > 1.0).collect()),
+        list("resist", profile.iter().filter(|(_, m)| *m > 0.0 && *m < 1.0).collect()),
+        list("immune", profile.iter().filter(|(_, m)| *m == 0.0).collect()),
+        list("heals", profile.iter().filter(|(_, m)| *m < 0.0).collect()),
+    ]
+    .concat()
 }
 
 /// How a piece of a puzzle rides the snapshot (DG-80), and whether it is at work. A key that
@@ -6373,10 +6376,10 @@ impl WorldActor {
                                 if meld_proto::bosses::is_boss(sprite) {
                                     tag.push_str(&format!(":boss:{sprite}"));
                                 }
-                                // CL-4: a Hunter reads what it is weak to before the fight,
+                                // CL-4: a Hunter reads what hurts it and what does not before the fight,
                                 // off the same profile the fight builds it with.
                                 if prey_sense {
-                                    tag.push_str(&weak_marker(sprite));
+                                    tag.push_str(&profile_marker(sprite));
                                 }
                                 let mut boss = dungeon_prop(format!("dboss-{id}"), pos, &tag);
                                 boss.mob_level = grid.levels.map(|[_, hi]| hi as i32);
@@ -23185,14 +23188,23 @@ mod delve_tests {
         assert!(w.run.runs[0].backpack.iter().all(|i| i.item_kind == part || !meld_proto::materials::is_material(&i.item_kind)));
     }
 
-    /// CL-4: what a boss is weak to comes off the same profile its fighter is built with.
+    /// CL-4: what hurts a boss and what does not comes off the same profile its fighter is built
+    /// with, and every kind of damage is in at most one of the four lists.
     #[test]
-    fn a_boss_weakness_is_its_own_profile() {
-        let weak = weak_marker("pyrewarden");
-        assert!(weak.starts_with(":weak:water"), "{weak}");
-        assert!(!weak.contains("fire"), "a fire boss is weak to fire? {weak}");
+    fn a_hunter_reads_a_boss_by_its_own_profile() {
+        let read = profile_marker("pyrewarden");
+        assert!(read.starts_with(":weak:water"), "{read}");
+        assert!(read.contains(":immune:fire"), "{read}");
+        assert!(profile_marker("rustfang").contains(":heals:lightning"));
         for (boss, _) in meld_proto::bosses::BOSSES {
-            assert!(!weak_marker(boss).is_empty(), "{boss} fears nothing");
+            let read = profile_marker(boss);
+            assert!(read.starts_with(":weak:"), "{boss} fears nothing");
+            let listed: Vec<&str> = read.split(':').skip(2).step_by(2).flat_map(|l| l.split(',')).collect();
+            let profile = meld_world::abilities::creature_damage_modifiers(boss);
+            assert_eq!(listed.len(), profile.iter().filter(|(_, m)| *m != 1.0).count(), "{boss}: {read}");
+            for (ty, _) in profile.iter().filter(|(_, m)| *m != 1.0) {
+                assert!(listed.contains(&ty.to_wire().to_lowercase().as_str()), "{boss} says nothing of {ty:?}: {read}");
+            }
         }
     }
 
