@@ -32,6 +32,7 @@ pub(crate) const PAGES: [(&str, &str); 6] = [
 /// How a fight goes: a picture, a name and what to know.
 const FIGHTING: &[(&str, &str, &str)] = &[
     ("ui_clock", "The turn bar", "Everyone's face slides along the bar at the top. Whoever reaches the end acts, and nobody waits for anybody else."),
+    ("elite_eye", "Elites", "The biggest of a floor, with a glow of its own. A burning one burns whoever strikes it by hand, so shoot it or cast at it. A poisonous one poisons whoever it hits, unless they defend. A regenerating one heals until a critical hit or its weakness stops it for a while."),
     ("ui_skull", "Heavy blows", "A creature takes its time over a big blow, and the mark on the floor says what stops it. A crack runs to whoever it is for. Any skill that knocks a creature back stops all of them."),
     ("order_defend", "Teeth", "They close round a hero's feet, and hitting the creature won't help. That hero should Defend: the bite barely hurts, and the creature is left wide open. A boss's still does half."),
     ("order_attack", "Stone plates", "Each one stops a whole hit, big or small, and breaks. Its blow gets weaker with each. Break them all and there is no blow. Creatures further down have more."),

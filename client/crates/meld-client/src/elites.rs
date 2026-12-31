@@ -10,12 +10,14 @@ use meld_client::coats::Coat;
 use meld_client::hd2d::CharacterFrames;
 use meld_proto::elites::{element_of, Element};
 
+use crate::battle::BattleActor;
 use crate::living_light::CarriedLight;
 use crate::stature;
 use crate::world_render::WorldAssets;
+use crate::BattleData;
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<Aura>::default()).add_systems(Update, surround);
+    app.add_plugins(MaterialPlugin::<Aura>::default()).add_systems(Update, (surround, show_mending));
 }
 
 /// On the picture of an elite, on the floor and in a fight.
@@ -24,6 +26,10 @@ pub(crate) struct Elite {
     twist: Option<&'static str>,
     element: Option<Element>,
 }
+
+/// On what goes round one that mends.
+#[derive(Component)]
+struct Mending;
 
 /// What goes round it. The numbers are the shader's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +44,10 @@ enum Round {
     Dust = 7,
     Wisp = 8,
     Gold = 9,
+    Mend = 10,
 }
 
-const ROUNDS: [Round; 10] = [
+const ROUNDS: [Round; 11] = [
     Round::Fire,
     Round::Poison,
     Round::Frost,
@@ -51,6 +58,7 @@ const ROUNDS: [Round; 10] = [
     Round::Dust,
     Round::Wisp,
     Round::Gold,
+    Round::Mend,
 ];
 
 const SWIFT: Coat = Coat { ramp: [[8, 26, 44], [14, 72, 96], [26, 140, 150], [104, 212, 194], [228, 255, 240]], cover: 0.74 };
@@ -58,6 +66,9 @@ const BRUTAL: Coat = Coat { ramp: [[34, 6, 12], [100, 16, 20], [182, 36, 28], [2
 const ARMORED: Coat = Coat { ramp: [[16, 20, 32], [48, 58, 82], [100, 116, 146], [168, 186, 208], [242, 249, 255]], cover: 0.84 };
 const GIANT: Coat = Coat { ramp: [[16, 22, 14], [46, 62, 30], [88, 108, 48], [146, 158, 82], [224, 226, 158]], cover: 0.80 };
 const VICIOUS: Coat = Coat { ramp: [[8, 4, 18], [26, 10, 44], [58, 16, 76], [122, 26, 100], [250, 104, 158]], cover: 0.88 };
+const REGENERATING: Coat = Coat { ramp: [[4, 32, 24], [10, 92, 48], [38, 172, 62], [138, 234, 86], [240, 255, 186]], cover: 0.76 };
+const BURNING: Coat = Coat { ramp: [[8, 7, 12], [26, 22, 30], [48, 36, 42], [168, 58, 14], [255, 204, 80]], cover: 0.92 };
+const POISONOUS: Coat = Coat { ramp: [[24, 10, 42], [66, 32, 92], [112, 82, 118], [166, 200, 52], [234, 255, 118]], cover: 0.86 };
 const PLAIN: Coat = Coat { ramp: [[42, 14, 8], [124, 54, 12], [204, 112, 18], [248, 182, 50], [255, 242, 168]], cover: 0.66 };
 
 /// How much bigger than the next of its kind a Giant is, over what every elite gets.
@@ -75,6 +86,9 @@ impl Elite {
             Some("Armored") => &ARMORED,
             Some("Giant") => &GIANT,
             Some("Vicious") => &VICIOUS,
+            Some("Regenerating") => &REGENERATING,
+            Some("Burning") => &BURNING,
+            Some("Poisonous") => &POISONOUS,
             _ => &PLAIN,
         }
     }
@@ -92,6 +106,9 @@ impl Elite {
 
     fn round(self) -> Round {
         match (self.element, self.twist) {
+            (_, Some("Regenerating")) => Round::Mend,
+            (_, Some("Burning")) => Round::Fire,
+            (_, Some("Poisonous")) => Round::Poison,
             (Some(Element::Fire), _) => Round::Fire,
             (Some(Element::Poison), _) => Round::Poison,
             (Some(Element::Frost), _) => Round::Frost,
@@ -124,6 +141,7 @@ impl Round {
             Round::Glint => ([0.62, 0.74, 0.92], [1.0, 1.0, 1.0]),
             Round::Dust => ([0.84, 0.60, 0.32], [1.0, 0.88, 0.62]),
             Round::Wisp => ([0.80, 0.14, 0.62], [1.0, 0.60, 0.84]),
+            Round::Mend => ([0.16, 1.0, 0.44], [0.84, 1.0, 0.80]),
             Round::Gold => ([1.0, 0.66, 0.18], [1.0, 0.94, 0.60]),
         }
     }
@@ -190,7 +208,11 @@ fn surround(
     }
     for (body, elite, tf) in &new {
         let near = 0.12 / tf.scale.z.max(0.01);
-        commands.entity(body).with_children(|p| {
+        let mut round = commands.spawn((Transform::default(), Visibility::default(), ChildOf(body)));
+        if elite.round() == Round::Mend {
+            round.insert(Mending);
+        }
+        round.with_children(|p| {
             for (mat, z) in made[elite.round() as usize].iter().zip([-near, near]) {
                 p.spawn((Mesh3d(wa.sprite_quad.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, 0.0, z), NotShadowCaster));
             }
@@ -204,11 +226,24 @@ fn surround(
     }
 }
 
+/// A hit that stops one mending puts out what goes round it, until it mends again.
+fn show_mending(battle: Res<BattleData>, actors: Query<&BattleActor>, parents: Query<&ChildOf>, mut round: Query<(Entity, &mut Visibility), With<Mending>>) {
+    for (it, mut seen) in &mut round {
+        let Some(actor) = parents.iter_ancestors(it).find_map(|e| actors.get(e).ok()) else { continue };
+        let Some(c) = battle.combatants.iter().find(|c| c.id == actor.id) else { continue };
+        seen.set_if_neq(if mends(&c.statuses) { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+fn mends(statuses: &[String]) -> bool {
+    statuses.iter().any(|s| s.starts_with("regen:"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use meld_client::coats::Main;
-    use meld_proto::elites::TWISTS;
+    use meld_proto::elites::{OF_NUMBERS, TWISTS};
 
     fn every_twist() -> impl Iterator<Item = Option<&'static str>> {
         TWISTS.iter().copied().map(Some).chain([None])
@@ -216,6 +251,7 @@ mod tests {
 
     #[test]
     fn every_twist_has_colors_and_an_effect_of_its_own() {
+        assert!(TWISTS.iter().all(|&t| *Elite { twist: Some(t), element: None }.coat() != PLAIN));
         let looks: Vec<_> = every_twist().map(|twist| Elite { twist, element: None }).collect();
         for (i, a) in looks.iter().enumerate() {
             for b in &looks[..i] {
@@ -228,10 +264,20 @@ mod tests {
     #[test]
     fn an_element_shows_whatever_the_twist() {
         for element in Element::ALL {
-            let mut seen = every_twist().map(|twist| Elite { twist, element: Some(element) }.round());
+            let of_numbers = || OF_NUMBERS.iter().copied().map(Some).chain([None]);
+            let mut seen = of_numbers().map(|twist| Elite { twist, element: Some(element) }.round());
             let first = seen.next().unwrap();
             assert!(seen.all(|r| r == first), "{element:?}");
-            assert!(every_twist().all(|twist| Elite { twist, element: None }.round() != first), "{element:?}");
+            assert!(of_numbers().all(|twist| Elite { twist, element: None }.round() != first), "{element:?}");
+        }
+    }
+
+    #[test]
+    fn what_it_does_in_the_fight_shows_over_what_its_kind_fights_with() {
+        for (twist, round) in [("Regenerating", Round::Mend), ("Burning", Round::Fire), ("Poisonous", Round::Poison)] {
+            for element in Element::ALL.map(Some).into_iter().chain([None]) {
+                assert_eq!(Elite { twist: Some(twist), element }.round(), round, "{twist} {element:?}");
+            }
         }
     }
 

@@ -2,7 +2,11 @@
 //! an elite its twist and the client draws it by both (DG-202).
 
 /// The twist an elite can have, which is the first word of its name in a fight.
-pub const TWISTS: &[&str] = &["Swift", "Brutal", "Armored", "Giant", "Vicious"];
+pub const TWISTS: &[&str] = &["Swift", "Brutal", "Armored", "Giant", "Vicious", "Regenerating", "Burning", "Poisonous"];
+
+/// The ones that only change its numbers, which are all that a boss can have: what the others do
+/// in a fight is sized for something that falls sooner (DG-206).
+pub const OF_NUMBERS: &[&str] = TWISTS.split_at(5).0;
 
 /// The twist called `word`, however it is written.
 pub fn twist(word: &str) -> Option<&'static str> {

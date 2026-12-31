@@ -396,8 +396,11 @@ pub(crate) fn mock_battle_setup(
     if let Some(who) = crate::flags::elites_flag() {
         *hitfx = HitFx::default();
         for (c, name) in battle.combatants.iter_mut().filter(|c| !c.is_player).zip(who) {
-            (c.name, c.hp) = (name, c.max_hp);
             c.statuses = vec!["enc:elite".into()];
+            if name.starts_with("Regenerating") {
+                c.statuses.push("regen:1".into());
+            }
+            (c.name, c.hp) = (name, c.max_hp);
         }
     }
 }

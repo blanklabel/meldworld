@@ -2489,8 +2489,8 @@ impl MonsterSpawn {
     pub fn make_elite(&mut self, balance: &Balance, distance: i64, seed: u64) {
         let e = &balance.encounters;
         self.promote(e.elite_hp_mult, e.elite_atk_mult, e.elite_xp_mult, "elite");
-        if elite_twist(balance, distance, seed).is_some() {
-            self.apply_affix(seed);
+        if let Some(twist) = elite_twist(balance, distance, seed) {
+            self.apply_twist(twist);
         }
     }
 
@@ -2591,13 +2591,17 @@ impl MonsterSpawn {
     /// like a truck. Pure stat mods that carry straight into the battle Fighter, plus
     /// a name prefix the client shows.
     fn apply_affix(&mut self, seed: u64) {
-        let name = twist_for(seed);
+        self.apply_twist(twist_for(meld_proto::elites::OF_NUMBERS, seed));
+    }
+
+    fn apply_twist(&mut self, name: &str) {
         let (hp_m, atk_m, def_add, spd_m): (f64, f64, i32, f64) = match name {
             "Swift" => (1.0, 1.0, 0, 1.6),
             "Brutal" => (1.0, 1.4, 0, 1.0),
             "Armored" => (1.15, 1.0, 8, 1.0),
             "Giant" => (1.5, 1.0, 0, 0.85),
-            _ => (1.0, 1.25, 0, 1.25),
+            "Vicious" => (1.0, 1.25, 0, 1.25),
+            _ => (1.0, 1.0, 0, 1.0),
         };
         self.max_hp = ((self.max_hp as f64) * hp_m).round().max(1.0) as i32;
         self.hp = self.max_hp;
@@ -2608,14 +2612,16 @@ impl MonsterSpawn {
     }
 }
 
-fn twist_for(seed: u64) -> &'static str {
-    let all = meld_proto::elites::TWISTS;
+fn twist_for(all: &[&'static str], seed: u64) -> &'static str {
     all[(seed % all.len() as u64) as usize]
 }
 
 /// The twist a dungeon's elite will have, so it can be seen on the floor before the fight.
 pub fn elite_twist(balance: &Balance, distance: i64, seed: u64) -> Option<&'static str> {
-    (distance >= balance.encounters.elite_min_distance).then(|| twist_for(seed))
+    let e = &balance.encounters;
+    // Poison waits for the depth where a cure can be had, as it does for every creature.
+    let open: Vec<_> = meld_proto::elites::TWISTS.iter().copied().filter(|&t| t != "Poisonous" || distance >= e.affliction_min_distance).collect();
+    (distance >= e.elite_min_distance).then(|| twist_for(&open, seed))
 }
 
 /// How many parties a gatekeeper is sized for.
@@ -16572,6 +16578,17 @@ mod tests {
         // bosses actually appear in normal play (and the perpetual-tutorial demo build).
         assert!(a.monsters.iter().any(|m| m.encounter_class == "gatekeeper"),
             "a gate-boss guards a crossed biome border even on the tutorial");
+    }
+
+    #[test]
+    fn a_dungeon_elite_can_be_any_sort_but_poison_waits_for_a_cure() {
+        let b = Balance::load_default().unwrap();
+        let e = &b.encounters;
+        let sorts = |at: i64| (0..200).filter_map(|s| elite_twist(&b, at, s)).collect::<std::collections::BTreeSet<_>>();
+        assert!(sorts(e.elite_min_distance - 1).is_empty());
+        assert_eq!(sorts(e.affliction_min_distance).len(), meld_proto::elites::TWISTS.len());
+        let shallow = sorts(e.affliction_min_distance - 1);
+        assert!(!shallow.contains("Poisonous") && shallow.contains("Burning") && shallow.contains("Regenerating"));
     }
 
     #[test]

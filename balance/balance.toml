@@ -977,6 +977,9 @@ elite_hp_mult = 2.4              # Elite HP vs a standard creature at the same d
 elite_atk_mult = 1.35
 elite_xp_mult = 3.0
 elite_loot_mult = 3.0            # chits ×, and boosts the gear-drop chance
+elite_mends = 0.01               # DG-206: a Regenerating elite's own health back, every regen_every_ms [TUNABLE]
+elite_mend_shut_ticks = 80       # how long a crit or its weakness stops that [TUNABLE]
+elite_burns = 0.05               # a Burning elite: the striker's own health, for a blow by hand [TUNABLE]
 # A wall of HP, PER PARTY. This was 10.0 and commented "sized to the party over a merge" —
 # which meant every gatekeeper was secretly a four-party raid boss and never said so. Measured:
 # a level-40 party ground a 66,792 HP gatekeeper for 464 turns with nothing on screen to warn

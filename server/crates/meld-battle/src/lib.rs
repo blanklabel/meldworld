@@ -24,6 +24,7 @@ mod again;
 mod fade;
 mod guardian;
 pub mod growth;
+pub mod kindled;
 pub mod multiply;
 mod forms;
 mod room;
@@ -413,6 +414,8 @@ pub struct Fighter {
     /// Turns it has yet to lose to spores.
     spored: u32,
     pub waits: Option<Waits>,
+    /// What an elite's type does in the fight.
+    pub kindled: Option<kindled::Kindled>,
     pub holds: Option<Holds>,
     pub dines: Option<Dines>,
     /// The [`DamageType`] this fighter's basic attack carries. Creature kinds
@@ -612,6 +615,7 @@ impl Fighter {
             spreads: false,
             spored: 0,
             waits: None,
+            kindled: None,
             holds: None,
             dines: None,
             basic_attack_type: DamageType::None,
@@ -2161,6 +2165,7 @@ impl Battle {
         }
 
         for i in 0..self.fighters.len() {
+            self.mend_again(i);
             if let Some(res) = self.regen_tick(i) {
                 events.push(Event::Resolved(res));
             }
@@ -6221,6 +6226,7 @@ impl Battle {
     fn stamped(&mut self, mut res: Resolution) -> Resolution {
         res.damage_type = self.last_damage_type.take();
         self.answer_the_blow(&mut res);
+        self.answer_kindled(&mut res);
         res.effects.extend(self.undo_all());
         self.plates_hit.clear();
         self.warded.clear();
