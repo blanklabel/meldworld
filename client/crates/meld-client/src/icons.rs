@@ -27,6 +27,11 @@ fn cell(kind: &str) -> Option<Rect> {
     Some(Rect::from_corners(at, at + CELL))
 }
 
+/// The picture for a kind of damage.
+pub(crate) fn harm(kind: meld_proto::DamageType) -> String {
+    format!("harm_{}", kind.to_wire().to_lowercase())
+}
+
 /// The prop-sprite key for `kind`, if it stands in the world.
 pub(crate) fn sprite_key(kind: &str) -> Option<String> {
     let key = format!("resource_{kind}");
@@ -291,6 +296,16 @@ mod tests {
             .chain(["chits", "town_portal", meld_proto::realtime::run::INN_REST, "eye_of_thornback_boar", "red_draw"]);
         for kind in kinds {
             assert!(sprite_key(kind).is_some() || cell(kind).is_some(), "{kind} has no picture");
+        }
+    }
+
+    #[test]
+    fn every_kind_of_damage_has_a_picture_of_its_own() {
+        let mut seen: Vec<_> = ["ui_weak", "ui_strong", "mark_heals", "mark_nothing"].map(pixels).into();
+        for kind in meld_proto::DamageType::all().iter().filter(|k| **k != meld_proto::DamageType::None) {
+            let drawn = pixels(&harm(*kind));
+            assert!(!seen.contains(&drawn), "{kind:?} looks like another one");
+            seen.push(drawn);
         }
     }
 
