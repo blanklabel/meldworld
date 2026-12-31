@@ -1210,7 +1210,7 @@ fn main() {
                     // then taken apart (`deaths`). Grouped as one element to
                     // stay under Bevy's 20-arg tuple cap, like the nesting above.
                     (
-                        (deaths::mock_deaths, deaths::mark_dying).chain().before(sync_battle_actors),
+                        (deaths::mock_deaths, deaths::mark_dying).chain().after(pump_net).before(sync_battle_actors),
                         deaths::come_apart
                             .after(sync_battle_actors)
                             .before(battle_camera)

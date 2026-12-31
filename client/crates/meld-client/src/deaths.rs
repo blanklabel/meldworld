@@ -1501,6 +1501,14 @@ mod tests {
         assert_eq!(deaths.last_blow(&fight(&[hero(9), boss(0)])), None, "the blow has not landed");
     }
 
+    /// The arena is laid out from whoever is up or marked as dying. A death that came in between the
+    /// marking and the laying out took the body away with nothing left to come apart.
+    #[test]
+    fn the_fallen_are_marked_after_the_news_and_before_the_arena_is_laid_out() {
+        let order = "(deaths::mock_deaths, deaths::mark_dying).chain().after(pump_net).before(sync_battle_actors)";
+        assert!(include_str!("main.rs").contains(order));
+    }
+
     #[test]
     fn a_death_runs_on_through_a_new_arena_and_holds_the_results() {
         let mut app = App::new();
