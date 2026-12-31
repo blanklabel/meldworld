@@ -32,7 +32,7 @@ levels and gear). *Learns* ignores each move the first time it meets it.
 | Hollow Bishop, floor 6 | before | 80 won, 0:59 | 80 won, 1:02 | 51 won |
 | | in stages | 80 won, 1:31 | 53 won, 1:50 | 6 won |
 | Ironmaw, floor 8 | before | 80 won, 0:32 | 80 won, 0:42 | 71 won |
-| | in stages | 80 won, 1:01 | 40 won, 1:22 | 19 won |
+| | in stages | 80 won, 1:03 | 48 won, 1:23 | 24 won |
 
 ## The shape of every fight
 
