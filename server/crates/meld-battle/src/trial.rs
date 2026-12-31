@@ -874,7 +874,7 @@ impl Battle {
                 // A colossus cracked early stays open to the end of its window.
                 let owed = if row.watch == Watch::Timing { o.ends_at } else { 0 };
                 t.cracked_until = if waited { 0 } else { owed.max(self.tick_count + t.tune.open_ticks) };
-                t.next_at = t.cracked_until + t.tune.every_ticks;
+                t.next_at = t.cracked_until.max(self.tick_count) + t.tune.every_ticks;
             }
             let mut effects = vec![self.trial_effect(boss, "trial_answered")];
             effects.extend(fallen);
