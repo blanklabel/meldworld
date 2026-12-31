@@ -1386,6 +1386,7 @@ mod report_cost_tests {
         // The card hands the walk out of the battle screen to the stat screens now, so
         // it reads their queue.
         app.init_resource::<LevelUpQueue>();
+        app.init_resource::<crate::wardrobe::Wardrobe>();
         app.init_resource::<RunGearData>();
         app.init_resource::<InventoryData>();
         app.init_resource::<PartyRoster>();
@@ -1528,6 +1529,7 @@ mod the_fight_finishes_on_its_own_screen {
         app.insert_resource(report);
         app.insert_resource(lu);
         app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<crate::wardrobe::Wardrobe>();
         app.init_resource::<RunGearData>();
         app.init_resource::<InventoryData>();
         app.init_resource::<PartyRoster>();
@@ -1831,6 +1833,7 @@ mod the_fight_finishes_on_its_own_screen {
         app.insert_state(Screen::Battle);
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<crate::UnlocksRes>();
+        app.init_resource::<crate::wardrobe::Wardrobe>();
         app.insert_resource(LevelUpQueue { pending: [hero("Kestrel")].into(), ..default() });
         app.add_plugins(crate::announce_plugin);
         app.update();

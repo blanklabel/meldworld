@@ -2491,8 +2491,9 @@ pub(crate) fn spawn_player_avatar(
     };
     // The overworld shows one avatar per player; pick its sprite from the lead
     // class (only the Psyker has bespoke art → everyone else uses the martial sprite).
-    let frames = wa.class_frames(class);
-    let mat = mats.add(hd2d::sprite_material(tint, frames.idle[0].clone()));
+    let worn = e.player.as_ref().map(|p| p.look.clone()).unwrap_or_default();
+    let frames = wa.hero_frames(class, &worn);
+    let mat = mats.add(hd2d::sprite_material(tint, wa.hero_portrait(class, &worn)));
     let root = world_pos(e.x, e.y, 0.0);
     commands
         .spawn((
@@ -2622,12 +2623,13 @@ pub(crate) fn spawn_follower(
     wa: &WorldAssets,
     look: &hd2d::Look,
     class: &str,
+    worn: &meld_proto::styles::HeroLook,
     slot: usize,
     pos: Vec3,
 ) {
-    let frames = wa.class_frames(class);
+    let frames = wa.hero_frames(class, worn);
     let tint = Color::srgb(1.1, 1.12, 1.18); // party members read a touch cooler than the lead
-    let mat = mats.add(hd2d::sprite_material(tint, frames.idle[0].clone()));
+    let mat = mats.add(hd2d::sprite_material(tint, wa.hero_portrait(class, worn)));
     commands
         .spawn((
             PartyFollower { slot },
@@ -2678,6 +2680,7 @@ pub(crate) fn sync_party_followers(
     pv: Res<PartyView>,
     session: Res<Session>,
     roster: Res<PartyRoster>,
+    wardrobe: Res<crate::wardrobe::Wardrobe>,
     lead_q: Query<(&WorldEntity, &Transform, &CharSprite), Without<PartyFollower>>,
     mut followers: Query<(Entity, &PartyFollower, &mut Transform), With<PartyFollower>>,
     dungeon: Res<world_render::DungeonSceneRes>,
@@ -2757,7 +2760,7 @@ pub(crate) fn sync_party_followers(
         if !present.contains(&slot) {
             let class = classes.get(slot).copied().unwrap_or("explorer");
             let at = joining.from(slot, lead_pos.y).unwrap_or(lead_pos + slot_offset(slot));
-            spawn_follower(&mut commands, &mut mats, &wa, &look, class, slot, at);
+            spawn_follower(&mut commands, &mut mats, &wa, &look, class, &wardrobe.look(slot), slot, at);
             present.push(slot);
         }
     }

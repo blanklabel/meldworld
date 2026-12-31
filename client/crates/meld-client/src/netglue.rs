@@ -921,7 +921,7 @@ pub(crate) fn pump_net(
                     if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) {
                         c.gauge = gauge;
                         c.hp = hp;
-                        c.statuses = statuses;
+                        c.take_statuses(statuses);
                     }
                 }
                 // **WHOSE TURN IT IS COMES OFF THE GAUGE, EVERY TICK.** `battle.turn_ready`

@@ -105,19 +105,20 @@ pub(crate) fn look_column(
 ) {
     let at = at.min(rows(heroes.len()) - 1);
     col.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|page| {
-        page.spawn(Node { width: Val::Px(214.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), flex_shrink: 0.0, ..default() })
+        page.spawn(Node { width: Val::Px(214.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), flex_shrink: 0.0, ..default() })
             .with_children(|list| {
                 for row in 0..rows(heroes.len()) {
                     let (open, hero) = (row == at, row.checked_sub(INTERFACE.len()));
                     list.spawn((Button, PartRow(row), glass::row_chip(open))).with_children(|r| {
                         let name = match hero {
                             Some(slot) => {
-                                picture(r, |r| worn.hero(&heroes[slot].class_key, slot).draw(r, wa, 64.0));
+                                picture(r, 48.0, |r| worn.hero(&heroes[slot].class_key, slot).draw(r, wa, 48.0));
                                 heroes[slot].name.clone()
                             }
                             None => {
-                                picture(r, |r| sample(r, INTERFACE[row], worn.nth(INTERFACE[row])));
-                                INTERFACE[row].label().to_string()
+                                let (part, _) = chosen_on(row);
+                                picture(r, 66.0, |r| sample(r, part, worn.nth(part)));
+                                part.label().to_string()
                             }
                         };
                         r.spawn(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() })
@@ -130,13 +131,13 @@ pub(crate) fn look_column(
             let (part, skin) = chosen_on(at);
             let hero = at.checked_sub(INTERFACE.len()).map(|slot| (heroes[slot].class_key.clone(), worn.look(slot)));
             if let (Some(skin), Some((class, look))) = (skin, &hero) {
-                right.spawn(glass::text(skin.label(), 16.0, glass::TITLE));
-                right.spawn(shelf()).with_children(|strip| {
-                    for (key, name) in SKINS {
-                        let on = look.skin == *key;
-                        strip.spawn((Button, Wear(skin, key), glass::tile(on, SKIN_W))).with_children(|t| {
-                            Art::Hero(class.clone(), HeroLook { skin: key.to_string(), ..look.clone() }).draw(t, wa, 64.0);
-                            t.spawn((glass::text(*name, 14.0, if on { glass::TITLE } else { glass::TEXT }), TextLayout::justify(Justify::Center)));
+                let name = SKINS.iter().find(|(k, _)| *k == look.skin).map_or("", |(_, name)| name);
+                right.spawn(glass::text(format!("{}: {name}", skin.label()), 16.0, glass::TITLE));
+                right.spawn(Node { column_gap: Val::Px(6.0), ..shelf() }).with_children(|strip| {
+                    for (key, _) in SKINS {
+                        let node = Node { width: Val::Px(SKIN_W), padding: UiRect::all(Val::Px(4.0)), flex_shrink: 0.0, ..default() };
+                        strip.spawn((Button, Wear(skin, key), glass::tile(look.skin == *key, SKIN_W))).insert(node).with_children(|t| {
+                            Art::Hero(class.clone(), HeroLook { skin: key.to_string(), ..look.clone() }).draw(t, wa, 48.0);
                         });
                     }
                 });
@@ -146,7 +147,7 @@ pub(crate) fn look_column(
                 for (i, s) in STYLES.iter().enumerate().filter(|(_, s)| shown(owned, s)) {
                     let wearing = worn.0.on(part) == s.key;
                     let words = |t: &mut ChildSpawnerCommands, ink: Color, under: &str| {
-                        picture(t, |t| match &hero {
+                        picture(t, 66.0, |t| match &hero {
                             Some((class, look)) => Art::Hero(class.clone(), HeroLook { colors: s.key.to_string(), ..look.clone() }).draw(t, wa, 64.0),
                             None => sample(t, part, i),
                         });
@@ -166,11 +167,10 @@ pub(crate) fn look_column(
                     }
                 }
             });
+            let skins = if skin.is_some() { "[S] skin   " } else { "" };
+            right.spawn(glass::text(format!("up / down  what to change   left / right  its look   {skins}[Backspace] back"), 14.0, glass::DIM));
         });
     });
-    let skins = if at < INTERFACE.len() { "" } else { "[S] for the skin, " };
-    let keys = format!("up / down for what to change, left / right for its look, {skins}[Backspace] back. Kept with your account.");
-    col.spawn(glass::text(keys, 14.0, glass::DIM));
 }
 
 fn shelf() -> Node {
@@ -184,8 +184,8 @@ fn shelf() -> Node {
     }
 }
 
-const SKIN_W: f32 = 92.0;
-const TILE_W: f32 = 140.0;
+const SKIN_W: f32 = 57.0;
+const TILE_W: f32 = 134.0;
 
 /// Which part of the page's list this is.
 #[derive(Component)]
@@ -201,10 +201,10 @@ fn how(s: &StyleDef) -> &'static str {
     }
 }
 
-fn picture(at: &mut ChildSpawnerCommands, draw: impl FnOnce(&mut ChildSpawnerCommands)) {
+fn picture(at: &mut ChildSpawnerCommands, height: f32, draw: impl FnOnce(&mut ChildSpawnerCommands)) {
     at.spawn(Node {
         width: Val::Px(104.0),
-        height: Val::Px(66.0),
+        height: Val::Px(height),
         align_items: AlignItems::Center,
         justify_content: JustifyContent::Center,
         flex_shrink: 0.0,

@@ -195,6 +195,12 @@ impl CombatantView {
             statuses: c.statuses.clone(),
         }
     }
+
+    /// What is true of them now. How a hero looks is said once, as the fight starts, so it stays.
+    pub fn take_statuses(&mut self, now: Vec<String>) {
+        self.statuses.retain(|s| s.starts_with(meld_proto::styles::LOOK_TOKEN));
+        self.statuses.extend(now);
+    }
 }
 
 /// What an overworld entity is (decides how the client draws it).
@@ -5287,6 +5293,21 @@ mod run_loot_tests {
         let look = meld_proto::styles::HeroLook { colors: "ice_cave".into(), skin: "deep".into() };
         assert_eq!(entities[0].player, Some(Traveller { name: "Ember".into(), flag: Some(ember), class: "phoenix_guard".into(), look }));
         assert_eq!(entities[1].player, None);
+    }
+
+    /// Every tick of a fight says what is true of each fighter, and not how they look.
+    #[test]
+    fn a_hero_keeps_their_colors_through_a_fight() {
+        use meld_proto::styles::HeroLook;
+        let look = HeroLook { colors: "lava_cave".into(), skin: "ebony".into() };
+        let started = json!({ "combatant_id": "h", "kind": "player", "player_id": "p", "monster_kind": null, "level": 1, "hp": 9, "max_hp": 9,
+            "gauge": 0.0, "statuses": ["class:hunter", look.token()] });
+        let mut h = CombatantView::from_wire(&serde_json::from_value(started).unwrap());
+        for now in ["poison", "braced"] {
+            h.take_statuses(vec!["class:hunter".into(), now.into()]);
+            assert_eq!(h.statuses, [look.token(), "class:hunter".into(), now.into()]);
+            assert_eq!(HeroLook::from_statuses(&h.statuses), look);
+        }
     }
 
     /// Somebody ELSE finishing their run says nothing about yours: `run.member_result` is
