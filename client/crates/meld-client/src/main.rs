@@ -129,6 +129,7 @@ mod settle; // how solid things stand on a hillside
 mod trees; // the trees of Last City, in the same grain as its buildings
 mod contraptions;
 mod echo_fx;
+mod elites; // what an elite wears: the colors of its type, and its element round it (DG-202)
 mod props;
 mod quips;
 mod wild_trees; // and those of the Shifting Lands, light enough for a forest
@@ -499,7 +500,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
-        .add_plugins((soft_focus::plugin, shine::plugin, shatter::plugin, finisher::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
+        .add_plugins((soft_focus::plugin, shine::plugin, shatter::plugin, finisher::plugin, living_light::plugin, elites::plugin, light_beams::plugin, delve_floor::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -1689,19 +1690,22 @@ struct OwEntity {
     /// `FS-4`: how many PARTIES this fight is sized for, when more than one. 0 on anything
     /// ordinary, so the plate is only ever drawn where it is a warning.
     expects_parties: u8,
+    /// What sort of elite it is, where elites have one (DG-202).
+    twist: Option<&'static str>,
     sensed: net::Sensed,
     player: Option<net::Traveller>,
 }
 
 impl OwEntity {
     fn player(x: f32, y: f32) -> Self {
-        Self { x, y, kind: EntityKind::Player, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default(), player: None }
+        Self { x, y, kind: EntityKind::Player, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, twist: None, sensed: Default::default(), player: None }
     }
     fn monster(x: f32, y: f32, name: &str, faction: &str) -> Self {
         Self {
             x,
             y,
             expects_parties: 0,
+            twist: None,
             kind: EntityKind::Monster,
             name: Some(name.to_string()),
             faction: Some(faction.to_string()),
@@ -1725,7 +1729,7 @@ impl OwEntity {
         }
     }
     fn portal(x: f32, y: f32) -> Self {
-        Self { x, y, kind: EntityKind::Portal, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, sensed: Default::default(), player: None }
+        Self { x, y, kind: EntityKind::Portal, name: None, faction: None, radius: 0.0, battling: false, clashing: false, level: 0, opened: false, chest_tier: 0, mob_level: None, hp: None, max_hp: None, encounter_class: None, aggression: None, quarry: false, held: false, boss: None, bodies_required: 1, expects_parties: 0, twist: None, sensed: Default::default(), player: None }
     }
 }
 

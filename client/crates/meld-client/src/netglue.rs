@@ -535,6 +535,7 @@ pub(crate) fn pump_net(
                             aggression: e.aggression,
                             quarry: e.quarry,
                             expects_parties: e.expects_parties,
+                            twist: e.twist,
                             held: e.held,
                             boss: e.boss,
                             bodies_required: e.bodies_required,

@@ -3981,6 +3981,9 @@ impl WorldActor {
                     if meld_proto::warbands::is_raid(m.expects_parties) {
                         tag.push_str(&format!(":parties:{}", m.expects_parties));
                     }
+                    if m.encounter_class == "elite" && !m.affix.is_empty() {
+                        tag.push_str(&format!(":twist:{}", m.affix));
+                    }
                     if m.held_for > 0.0 {
                         tag.push_str(":held");
                     }
@@ -4457,7 +4460,7 @@ impl WorldActor {
         self.entrances.remove(at);
         // `MELD_DELVE_FLOOR` (DEV/QA): start where that floor's stair up arrives, or by the
         // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone,
-        // `:trap` two cells west of one of its traps, `:stair` three west of its stair down, and
+        // `:elite` near its elite, `:trap` two cells west of one of its traps, `:stair` three west of its stair down, and
         // `:<x>,<y>` on that square.
         let named = std::env::var("MELD_DELVE_FLOOR").ok().or_else(|| {
             let boss = std::env::var("MELD_DELVE_BOSS").ok()?;
@@ -4496,6 +4499,9 @@ impl WorldActor {
             .take(if beside == "packs" { 2 } else { 0 })
             .collect();
         let down = d.def().placements.iter().filter(here).find(|p| p.dir == Some(StairDir::Down) && p.x > 3 && p.id != CRACK);
+        let elite = d.def().placements.iter().filter(here).find(|p| beside == "elite" && d.has_elite(&p.id));
+        let elite = elite.map(|p| [(3, 0), (-3, 0), (0, 3), (0, -3)].map(|(x, y)| meld_dungeon_run::cell_center(p.x.saturating_add_signed(x), p.y.saturating_add_signed(y))));
+        let elite = elite.and_then(|near| near.into_iter().find(|p| d.walkable(floor, *p)));
         let stray = d.pack(STRAY).filter(|b| want == "stray" && b.floor == floor).map(|b| b.home);
         let pos = match (vendor, stair) {
             _ if stray.is_some() => {
@@ -4507,6 +4513,7 @@ impl WorldActor {
             _ if beside == "stair" && down.is_some() => {
                 down.map(|s| meld_dungeon_run::cell_center(s.x - 3, s.y)).unwrap()
             }
+            _ if elite.is_some() => elite.unwrap(),
             _ if cell.is_some_and(|c| d.walkable(floor, c)) => cell.unwrap(),
             _ if !two.is_empty() => two[0].1,
             _ if beside == "trap" && trap.is_some() => trap.map(|t| meld_dungeon_run::cell_center(t.x - 2, t.y)).unwrap(),
@@ -6362,12 +6369,19 @@ impl WorldActor {
                                     if let Some(g) = group.as_ref().filter(|_| i == lead) {
                                         tag.push_str(g);
                                     }
+                                    let elite = i == 0 && d.has_elite(id);
+                                    let twist = d.creature_level(floor, id, i).filter(|_| elite).and_then(|l| {
+                                        meld_world::elite_twist(&self.balance, d.distance_for_level(l), d.elite_seed(id))
+                                    });
+                                    if let Some(t) = twist {
+                                        tag.push_str(&format!(":twist:{t}"));
+                                    }
                                     let mut body = dungeon_prop(format!("dspawn-{id}-{i}"), at, &tag);
                                     if !seen(px, py) {
                                         sensed.insert(body.entity_id.clone());
                                     }
                                     body.mob_level = d.creature_level(floor, id, i).map(|l| l as i32);
-                                    body.encounter_class = (i == 0 && d.has_elite(id)).then(|| "elite".to_string());
+                                    body.encounter_class = elite.then(|| "elite".to_string());
                                     entities.push(body);
                                 }
                             }
@@ -22944,6 +22958,30 @@ mod delve_tests {
         let bag = &w.run.run_mut("p1").unwrap().backpack;
         let eyes: Vec<_> = bag.iter().filter_map(|i| meld_proto::keepers::whose_eye(&i.item_kind)).collect();
         assert_eq!(eyes, [elite_kind.as_str()]);
+    }
+
+    #[test]
+    fn an_elite_is_the_same_sort_on_the_floor_as_in_its_fight() {
+        for depth in 0..4 {
+            let (mut w, key) = descend_into("underfold");
+            let floor = depth_floor(&w, key, depth);
+            let d = &w.dungeons[&key];
+            let Some(pack) = d.def().placements.iter().find(|p| p.floor == floor && d.has_elite(&p.id)).cloned() else { continue };
+            walk_up_to(&mut w, key, floor, pack.x, pack.y);
+            let sent = w.dungeon_snapshot("p1", key, floor, 0);
+            let sent: wm::Snapshot = serde_json::from_str(sent.payload.get()).unwrap();
+            let state = sent.entities.iter().find(|e| e.encounter_class.as_deref() == Some("elite")).and_then(|e| e.avatar_state.clone());
+            let (Some(state), Some(slot)) = (state, w.battles.first()) else { continue };
+            let told = state.split_once(":twist:").map(|(_, t)| t.split(':').next().unwrap().to_string());
+            let foes = slot.battle.wire_combatants().1;
+            let Some(elite) = foes.iter().find(|c| c.statuses.iter().any(|s| s == "enc:elite")) else { continue };
+            let name = elite.monster_kind.as_deref().unwrap();
+            assert_eq!(told.as_deref(), meld_proto::elites::twist_of(name), "{state} beside {name}");
+            if told.is_some() {
+                return;
+            }
+        }
+        panic!("no elite down there had a twist");
     }
 
     #[test]

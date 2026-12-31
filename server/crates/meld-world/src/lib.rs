@@ -2489,7 +2489,7 @@ impl MonsterSpawn {
     pub fn make_elite(&mut self, balance: &Balance, distance: i64, seed: u64) {
         let e = &balance.encounters;
         self.promote(e.elite_hp_mult, e.elite_atk_mult, e.elite_xp_mult, "elite");
-        if distance >= e.elite_min_distance {
+        if elite_twist(balance, distance, seed).is_some() {
             self.apply_affix(seed);
         }
     }
@@ -2591,15 +2591,14 @@ impl MonsterSpawn {
     /// like a truck. Pure stat mods that carry straight into the battle Fighter, plus
     /// a name prefix the client shows.
     fn apply_affix(&mut self, seed: u64) {
-        // (name, hp_mult, atk_mult, def_add, speed_mult)
-        let affixes: [(&str, f64, f64, i32, f64); 5] = [
-            ("Swift", 1.0, 1.0, 0, 1.6),
-            ("Brutal", 1.0, 1.4, 0, 1.0),
-            ("Armored", 1.15, 1.0, 8, 1.0),
-            ("Giant", 1.5, 1.0, 0, 0.85),
-            ("Vicious", 1.0, 1.25, 0, 1.25),
-        ];
-        let (name, hp_m, atk_m, def_add, spd_m) = affixes[(seed % affixes.len() as u64) as usize];
+        let name = twist_for(seed);
+        let (hp_m, atk_m, def_add, spd_m): (f64, f64, i32, f64) = match name {
+            "Swift" => (1.0, 1.0, 0, 1.6),
+            "Brutal" => (1.0, 1.4, 0, 1.0),
+            "Armored" => (1.15, 1.0, 8, 1.0),
+            "Giant" => (1.5, 1.0, 0, 0.85),
+            _ => (1.0, 1.25, 0, 1.25),
+        };
         self.max_hp = ((self.max_hp as f64) * hp_m).round().max(1.0) as i32;
         self.hp = self.max_hp;
         self.atk = ((self.atk as f64) * atk_m).round().max(1.0) as i32;
@@ -2607,6 +2606,16 @@ impl MonsterSpawn {
         self.speed_stat = ((self.speed_stat as f64) * spd_m).round().max(1.0) as i32;
         self.affix = name.to_string();
     }
+}
+
+fn twist_for(seed: u64) -> &'static str {
+    let all = meld_proto::elites::TWISTS;
+    all[(seed % all.len() as u64) as usize]
+}
+
+/// The twist a dungeon's elite will have, so it can be seen on the floor before the fight.
+pub fn elite_twist(balance: &Balance, distance: i64, seed: u64) -> Option<&'static str> {
+    (distance >= balance.encounters.elite_min_distance).then(|| twist_for(seed))
 }
 
 /// How many parties a gatekeeper is sized for.
