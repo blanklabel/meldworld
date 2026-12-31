@@ -23,6 +23,8 @@ pub(super) struct Grip {
     pub(super) at: u64,
     drains_at: u64,
     pub(super) took: usize,
+    /// Killing them all with nobody standing guard answers nothing.
+    pub(super) guarded: bool,
 }
 
 impl Battle {
@@ -84,7 +86,7 @@ impl Battle {
         };
         let now = self.tick_count;
         let of: Vec<(usize, usize)> = bodies.iter().copied().zip(self.shuffled(able)).collect();
-        Grip { all: of.len(), of, from: now, at: now + tune.held_ticks, drains_at: now + tune.drain_every_ticks, took: 0 }
+        Grip { all: of.len(), of, from: now, at: now + tune.held_ticks, drains_at: now + tune.drain_every_ticks, took: 0, guarded: false }
     }
 
     fn held(&mut self) -> Option<&mut Open> {
@@ -109,22 +111,24 @@ impl Battle {
         let over = self.held().is_some_and(|o| now >= o.grip.at);
         let drains = self.held().is_some_and(|o| now >= o.grip.drains_at);
         let mut took = 0;
+        let guarded = kept.iter().any(|(_, hero)| guards(self, *hero));
         for (it, hero) in &kept {
+            sinks.extend(over.then_some(*it));
+            if guards(self, *hero) {
+                continue;
+            }
             if over {
-                sinks.push(*it);
-                if !guards(self, *hero) {
-                    took += 1;
-                    effects.push(self.trial_effect(*hero, trials::UNDERWATER_STATUS));
-                    effects.extend(self.trial_hit(*hero, tune.drag_hit));
-                }
+                took += 1;
+                effects.push(self.trial_effect(*hero, trials::UNDERWATER_STATUS));
+                effects.extend(self.trial_hit(*hero, tune.drag_hit));
             } else if drains {
-                let share = if guards(self, *hero) { tune.drain_guarded } else { tune.drain_hit };
-                effects.extend(self.trial_hit(*hero, share));
+                effects.extend(self.trial_hit(*hero, tune.drain_hit));
             }
         }
         if let Some(o) = self.held() {
             o.grip.of = if over { Vec::new() } else { kept };
             o.grip.took += took;
+            o.grip.guarded |= guarded;
             if drains {
                 o.grip.drains_at = now + tune.drain_every_ticks;
             }

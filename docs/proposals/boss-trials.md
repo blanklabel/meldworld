@@ -90,6 +90,7 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **weepingcolossus**, second stage | `Chained`: each of the two tied heroes strikes while the other guards | Acts | yes | 28% to both |
 | **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
+| **miredrowned**, second stage | `Holds`: a held hero guards; whoever is free kills what holds the others | Acts | no | 45% to each hero still held with no guard up |
 | **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
 | **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
 | **termina** | `Signals`: whoever is lit guards, one after another | Channel | yes | 18% to all |
@@ -238,7 +239,7 @@ No new messages. Tokens ride `statuses`:
   | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him. Later the words go down on their knees by candlelight, and are drawn down into his bowl | |
   | Ironmaw | Teeth close in from above and below. Later the words are needles, half drawn to each of two heroes, and then a mane of hot ones that it throws | They snap shut |
   | Weeping Colossus | The edges of the picture fold in. In the rain the words are strung on a chain between two heroes; split with light, stone wings close round one | |
-  | Miredrowned | Water climbs the screen | It goes under |
+  | Miredrowned | Water climbs the screen. Later arms come up out of a pool under the words and pull them down, a length for each hero held | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
   | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus; held, it stands sharp and hot | A blast of heat |
   | Termina's signals | Night, and a head lamp getting nearer | It comes through |

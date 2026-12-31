@@ -998,7 +998,7 @@ impl Battle {
             Watch::Collects => drained && o.bowl.drank == 0,
             Watch::Poles => o.pull.met == Some(true),
             Watch::Spikes => thrown && o.throws.landed == 0,
-            Watch::Holds => let_go && o.grip.took == 0,
+            Watch::Holds => let_go && o.grip.took == 0 && o.grip.guarded,
             Watch::Body | Watch::Haunted => o.bodies.iter().all(|b| {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
@@ -1013,6 +1013,7 @@ impl Battle {
         let void = !self.fighters[boss].alive
             || self.at_its_least(boss)
             || self.a_hand_is_lost(o)
+            || (let_go && o.grip.took == 0 && !o.grip.guarded)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
             || self.fighters[boss].fade.is_some()
             || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Burrows | Watch::Prey | Watch::Poles | Watch::Spikes)).is_some_and(|m| {

@@ -4293,15 +4293,14 @@ spikes_first_ticks = 50
 spikes_gap_ticks = 30         # from one to the next
 spike_hit = 0.18              # to a hero with no guard up
 spike_return = 0.012          # of its max HP, for each one caught
-water_per_step = 0.10         # the Mire Drowned's water, up to power_steps deep, adds this a step to what it casts
+water_per_step = 0.06         # the Mire Drowned's water, up to power_steps deep, adds this a step to what it casts
 water_rise_ticks = 120        # it rises a step every this long...
 water_ebb_ticks = 40          # ...and falls one, no oftener than this, while everybody guards
-drowned_hp_mult = 0.8         # of a trial body's
-held_ticks = 100              # the Drowned pull whoever they still hold under after this...
+drowned_hp_mult = 0.5         # of a trial body's
+held_ticks = 80              # the Drowned pull whoever they still hold under after this...
 drain_every_ticks = 20        # ...and until then drain them this often...
-drain_hit = 0.04              # ...for this...
-drain_guarded = 0.02          # ...or this, through a guard
-drag_hit = 0.30               # to a hero pulled under
+drain_hit = 0.05              # ...for this, unless they guard
+drag_hit = 0.45               # to a hero pulled under
 
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial

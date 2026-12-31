@@ -49,6 +49,7 @@ const KIND_KNEEL:  f32 = 26.0;
 const KIND_BOWL:   f32 = 27.0;
 const KIND_POLE:   f32 = 28.0;
 const KIND_SPIKE:  f32 = 29.0;
+const KIND_DROWNED: f32 = 40.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -342,6 +343,14 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(paint * (0.86 + grain * 0.25), steel, chip) * (1.0 + slope * 0.7);
         s.rgb = mix(s.rgb, glow, v * smoothstep(0.03, 0.14, d) * 0.75);
         s.rim = mix(vec3<f32>(0.15, 0.02, 0.02), vec3<f32>(0.02, 0.05, 0.17), w);
+    } else if (kind == KIND_DROWNED) {
+        // Pale and swollen, with weed climbing it from the foot.
+        let climbs = smoothstep(0.0, 0.12, in.at.y - mix(1.0, 0.42, v) + (noise(vec2<f32>(p.x * 11.0 + in.tag.w * 7.0, 2.0)) - 0.5) * 0.45);
+        let wet = smoothstep(0.30, 0.38, fract(in.at.y * 0.9 - words.a.y * 0.35 + grain * 0.3)) * 0.25;
+        s.rgb = mix(vec3<f32>(0.98, 1.06, 0.98), vec3<f32>(0.62, 0.95, 0.92), v) * (0.84 + grain * 0.26) * (1.0 + slope * 0.6) + vec3<f32>(0.2, 0.5, 0.45) * wet * v;
+        s.rgb = mix(s.rgb, vec3<f32>(0.14, 0.36, 0.17) * (0.7 + grain * 0.7), climbs * v);
+        s.rgb = mix(s.rgb, vec3<f32>(1.5, 1.9, 1.7), w * 0.7);
+        s.rim = vec3<f32>(0.01, 0.05, 0.06);
     } else if (kind == KIND_SPIKE) {
         // Iron straight out of the fire: hot at the top, black at the foot.
         let hot = 1.0 - smoothstep(0.18, 0.80, in.at.y + (grain - 0.5) * 0.35);

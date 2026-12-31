@@ -33,6 +33,11 @@ pub(crate) fn stone_of(c: &CombatantView) -> Option<&str> {
     c.statuses.iter().find_map(|s| s.strip_prefix(GHOST_TOKEN))
 }
 
+/// Whoever a body is tied to: the headstone it is the ghost of, or the hero it is draining.
+fn tied_to(c: &CombatantView) -> Option<&str> {
+    stone_of(c).or_else(|| c.statuses.iter().find_map(|s| s.strip_prefix(trials::HOLDS_TOKEN)))
+}
+
 /// A headstone stands behind its own ghost and takes no place in the line.
 pub(crate) fn behind_their_ghosts<'a>(foes: &mut Vec<&'a CombatantView>) -> HashMap<String, &'a CombatantView> {
     let ghosts: Vec<(String, String)> = foes.iter().filter_map(|c| Some((stone_of(c)?.to_string(), c.id.clone()))).collect();
@@ -121,7 +126,7 @@ pub(crate) fn light_the_graves(
     }
 }
 
-/// One of the lights running from a headstone to its ghost.
+/// One of the lights running from a headstone to its ghost, or from a hero to what is draining them.
 #[derive(Component)]
 pub(crate) struct Strand {
     ghost: String,
@@ -143,7 +148,7 @@ pub(crate) fn tie_the_ghosts(
     let at: HashMap<&str, Vec3> = actors.iter().map(|(_, a, tf)| (a.id.as_str(), tf.translation)).collect();
     let tied = |ghost: &str| {
         let c = battle.view(ghost).filter(|c| c.hp > 0)?;
-        let stone = battle.view(stone_of(c)?).filter(|s| s.hp > 0)?;
+        let stone = battle.view(tied_to(c)?).filter(|s| s.hp > 0)?;
         Some(*at.get(stone.id.as_str())? - *at.get(ghost)?)
     };
     let mut drawn = HashSet::new();

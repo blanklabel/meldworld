@@ -816,7 +816,7 @@ pub const TRIALS: &[Trial] = &[
         opens: Opens::Stage(2),
         mode: Mode::Acts,
         watch: Watch::Holds,
-        shell: true,
+        shell: false,
         missed: Missed::PaidOnTheWay,
         bodies: Some(Bodies { name: "Drowned", count: 3, acts: false }),
         quick: false,

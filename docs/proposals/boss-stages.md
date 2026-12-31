@@ -2,7 +2,7 @@
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
 > (DG-207), the Gloamhound (DG-209), the Sepulcher (DG-213),
-> the Hollow Bishop (DG-214) and Ironmaw (DG-215), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> the Hollow Bishop (DG-214), Ironmaw (DG-215) and the first two stages of the Mire Drowned (DG-216), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -33,6 +33,8 @@ levels and gear). *Learns* ignores each move the first time it meets it.
 | | in stages | 80 won, 1:31 | 53 won, 1:50 | 6 won |
 | Ironmaw, floor 8 | before | 80 won, 0:32 | 80 won, 0:42 | 71 won |
 | | in stages | 80 won, 1:03 | 48 won, 1:23 | 24 won |
+| Mire Drowned, floor 8 | before | 76 of 77, 0:43 | 72 of 76, 0:39 | 69 of 75 |
+| | in two stages | 71 of 77, 0:58 | 32 of 76, 1:00 | 20 of 75 |
 
 ## The shape of every fight
 

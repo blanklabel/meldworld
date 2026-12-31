@@ -3,10 +3,11 @@
 
     python3 client/scripts/make_mire_looks.py
 
-Writes `bosses/miredrowned_risen` as `make_bishop_looks.py` does for the Bishop, and
+Writes `bosses/miredrowned_risen`, the water and the hand round a leg with it, as `make_bishop_looks.py` does for the Bishop, and
 `fx/words/drowned.png` as `make_penitent.py` does his Penitents.
 """
 import colorsys
+import math
 from make_briarlord_looks import ART, CLEAR, FRAMES, noise, spread
 from make_penitent import CX, FOOT, OUT, SIZE, ball, draw, limb, robe, save
 from pad_sprites import read_png, write_png
@@ -17,6 +18,7 @@ FLESH = [(8, 14, 20), (20, 36, 42), (36, 60, 64), (58, 88, 88), (88, 122, 116), 
 WEED = [(6, 16, 12), (14, 38, 24), (26, 64, 36), (46, 96, 48), (82, 136, 62)]
 RAG = [(10, 12, 18), (22, 28, 36), (38, 48, 56), (58, 72, 78)]
 GLOW = [(26, 120, 116), (60, 196, 178), (150, 244, 220), (236, 255, 248)]
+BOG = [(24, 74, 74), (32, 92, 90), (44, 112, 106), (92, 162, 146), (176, 230, 206)]
 WATER = [(30, 92, 100), (74, 158, 158), (160, 226, 214)]
 
 
@@ -142,6 +144,39 @@ def drowned():
     ])
 
 
+def water():
+    """A tile of it, four world units across."""
+    n = 128
+    out = bytearray()
+    for y in range(n):
+        for x in range(n):
+            a, b = 2 * math.pi * x / n, 2 * math.pi * y / n
+            bend = 0.9 * math.sin(2 * a + 1.3) + 0.5 * math.sin(5 * a + 2 * b)
+            v = 0.55 * math.sin(6 * b + bend) + 0.45 * math.sin(11 * b - 1.4 * bend + 3 * math.sin(a + 0.7))
+            v += 0.5 * math.sin(3 * a + 2.0 * math.sin(4 * b)) * math.sin(2 * b + 0.4)
+            k = 4 if v > 1.14 else 3 if v > 0.86 else 2 if v > 0.30 else 1 if v > -0.55 else 0
+            out += bytes((*BOG[k], (224, 226, 230, 238, 246)[k]))
+    write_png(ART / "miredrowned_risen/water.png", n, n, bytes(out))
+
+
+GRIP = 24
+
+
+def hand():
+    """Out of the water, and round somebody's leg."""
+    x, y = CX, FOOT
+    whole = draw([
+        (ball(x, y - 2.5, 11, 3.4), WATER, 0.9),
+        (limb(x + 3, y - 3, x + 1.5, y - 10, 3.0, 2.4), FLESH[2:], 0.4),
+        (ball(x + 1, y - 11.5, 4.4, 3.4), PALE[1:5], 0.3),
+        *[(limb(x - 2.5 + 2.4 * k, y - 13, x - 6 + 3.2 * k, y - 18.5 + abs(k - 1.5), 1.3, 1.0), PALE[2:], 0.2) for k in range(4)],
+        (limb(x + 4.5, y - 11, x + 8.5, y - 14, 1.4, 1.0), PALE[2:], 0.2),
+        (ball(x, y - 1.6, 7, 1.7), WATER[1:], 1.0),
+    ])
+    left, top = int(CX) - GRIP // 2, FOOT + 1 - GRIP
+    return {(px - left, py - top): c for (px, py), c in whole.items() if 0 <= px - left < GRIP and 0 <= py - top < GRIP}
+
+
 def main():
     it = ART / "miredrowned"
     stand = Bog(it / "rotations/south.png")
@@ -162,6 +197,8 @@ def main():
         early = {p: after.get(p) if p[1] > line or p in body.on and stuff(body.on[p]) == "light" else body.on.get(p) for p in set(body.on) | set(after)}
         body.write(at / f"animations/showing/south/frame_{f:03}.png", {p: c for p, c in early.items() if c})
     save(OUT / "drowned.png", SIZE, drowned())
+    save(at / "hand.png", GRIP, hand())
+    water()
 
 
 if __name__ == "__main__":

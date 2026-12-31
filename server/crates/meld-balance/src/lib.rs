@@ -392,7 +392,6 @@ pub struct BossStages {
     pub held_ticks: u64,
     pub drain_every_ticks: u64,
     pub drain_hit: f64,
-    pub drain_guarded: f64,
     pub drag_hit: f64,
 }
 

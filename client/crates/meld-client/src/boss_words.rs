@@ -18,6 +18,7 @@ use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, P
 mod burial;
 mod gloam;
 mod congregation;
+mod depths;
 mod magnet;
 mod little;
 mod major;
@@ -114,6 +115,7 @@ pub(crate) enum Kind {
     Spike,
     Eyes = 30,
     Prey = 31,
+    Drowned = 40,
 }
 
 impl Kind {
@@ -343,6 +345,18 @@ pub(crate) const ROWS: &[Row] = &[
         turns: None,
         bed: Some(Cue::Bubbles),
         hit: Some(Cue::WaterDrop),
+        answered: Cue::WaterDrop,
+        missed: Cue::Wave,
+    },
+    Row {
+        boss: "miredrowned",
+        row: 1,
+        kind: Kind::Drowned,
+        hold: 0.9,
+        opens: Cue::GraveMoan,
+        turns: Some(Cue::WaterDrop),
+        bed: Some(Cue::Bubbles),
+        hit: None,
         answered: Cue::WaterDrop,
         missed: Cue::Wave,
     },
@@ -760,7 +774,7 @@ impl Show {
     fn crowded(&self, stage: &Stage) -> bool {
         match self.row.kind {
             // Stones, a dive or its own size move the camera, so where it stands says nothing.
-            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl | Kind::Pole | Kind::Spike => self.others > 0,
+            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl | Kind::Pole | Kind::Spike | Kind::Drowned => self.others > 0,
             _ => stage.surrounded(),
         }
     }
@@ -797,7 +811,7 @@ impl Show {
 
     fn chunks(&self) -> usize {
         let n = match self.row.kind {
-            Kind::Crawl | Kind::Gather | Kind::Kneel if !self.input.bodies.is_empty() => self.input.bodies.len(),
+            Kind::Crawl | Kind::Gather | Kind::Kneel | Kind::Drowned if !self.input.bodies.is_empty() => self.input.bodies.len(),
             Kind::Haunt => 2,
             _ if self.input.goal == 0 => 5,
             _ => self.input.goal as usize,
@@ -1319,6 +1333,7 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Bowl => congregation::bowl(&scene, page),
         Kind::Pole => magnet::poles(&scene, page),
         Kind::Spike => magnet::spikes(&scene, page),
+        Kind::Drowned => depths::drowned(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2686,6 +2701,7 @@ pub(crate) fn reset_boss_words(mut words: ResMut<BossWords>) {
 pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
 pub(crate) const PENITENT: &str = "Penitent";
+pub(crate) const DROWNED: &str = "Drowned";
 pub(crate) const SCALE: &str = "Scale";
 pub(crate) const COGWRIGHT: &str = "Cogwright";
 pub(crate) const POD: &str = "Pod";
@@ -2704,6 +2720,7 @@ pub(crate) fn summoned_look(
         HEADSTONE => Some((still_frames(&wa.server, STONES[0]), Color::WHITE, 0.92)),
         SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
         PENITENT => Some((still_frames(&wa.server, KNEELING), Color::WHITE, 1.08)),
+        DROWNED => Some((still_frames(&wa.server, REACHING), Color::WHITE, 1.12)),
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
         crate::allfather::SLIMELING => {
@@ -2721,6 +2738,7 @@ const BARE: &str = "fx/words/scale_bare.png";
 const RIPE: &str = "fx/words/pod_ripe.png";
 const CUT: &str = "fx/words/pod_cut.png";
 const KNEELING: &str = "fx/words/penitent_kneels.png";
+const REACHING: &str = "fx/words/drowned.png";
 const STANDING: &str = "fx/words/penitent_stands.png";
 
 fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::CharacterFrames {
@@ -2755,7 +2773,7 @@ pub(crate) fn tend_bodies(
     >,
     mut worn: Local<HashMap<Entity, &'static str>>,
 ) {
-    let ours = |c: &&meld_client::net::CombatantView| [HEADSTONE, SCALE, POD, PENITENT].contains(&c.name.as_str());
+    let ours = |c: &&meld_client::net::CombatantView| [HEADSTONE, SCALE, POD, PENITENT, DROWNED].contains(&c.name.as_str());
     if !battle.combatants.iter().any(|c| ours(&c)) {
         worn.clear();
         return;
@@ -2780,6 +2798,8 @@ pub(crate) fn tend_bodies(
             (RIPE, if bare { RIPE } else { CUT })
         } else if c.name == PENITENT {
             (KNEELING, if c.statuses.iter().any(|s| s == meld_proto::trials::KNEELS_TOKEN) { KNEELING } else { STANDING })
+        } else if c.name == DROWNED {
+            (REACHING, REACHING)
         } else {
             (STONES[0], STONES[stone_stage(c.hp, c.max_hp)])
         };

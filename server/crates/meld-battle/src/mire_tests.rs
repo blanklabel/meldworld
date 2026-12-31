@@ -102,14 +102,35 @@ fn killing_one_frees_its_hero_and_raises_the_water() {
 }
 
 #[test]
+fn killing_all_of_them_answers_nothing_unless_somebody_stood_guard() {
+    for guarding in [false, true] {
+        let mut battle = grabbed(4);
+        let (was, holds) = (deep(&battle), holding(&battle));
+        if guarding {
+            guards(&mut battle, &holds[0].1);
+            battle.tick();
+        }
+        for (it, _) in &holds {
+            let i = at(&battle, it);
+            battle.fall(i);
+        }
+        let events = wait(&mut battle, |b| b.open_trial().is_none());
+        assert_eq!((said(&events, "trial_answered"), said(&events, "trial_missed")), (i32::from(guarding) as _, 0));
+        assert_eq!(deep(&battle), if guarding { 0 } else { was + 3 });
+    }
+}
+
+#[test]
 fn whoever_guards_is_let_go_and_that_answers_and_drains_the_mire() {
     let mut battle = grabbed(4);
     battle.trial.as_mut().unwrap().stages.water.deep = 3;
     for (_, hero) in holding(&battle) {
         guards(&mut battle, &hero);
     }
+    let full: Vec<i32> = battle.fighters.iter().filter(|f| f.kind == CombatantKind::Player).map(|f| f.hp).collect();
     let events = wait(&mut battle, |b| b.open_trial().is_none());
     assert_eq!((said(&events, "trial_answered"), said(&events, trials::UNDERWATER_STATUS)), (1, 0));
+    assert!(battle.fighters.iter().filter(|f| f.kind == CombatantKind::Player).map(|f| f.hp).eq(full), "a guard stops the drain");
     assert_eq!(deep(&battle), 0);
     assert!(battle.fighters.iter().filter(|f| f.combatant_id.contains("-body-") && f.kind != CombatantKind::Player).all(|f| !f.alive), "they sink");
 }

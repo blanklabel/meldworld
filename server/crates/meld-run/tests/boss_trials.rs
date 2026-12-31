@@ -145,6 +145,11 @@ fn set_up(
     battle_with(b, &m, classes, level, gear, seed)
 }
 
+/// What gear is found where a boss of `level` stands. A tier is 100 depth.
+fn own_tier(b: &Balance, level: i32) -> i32 {
+    (f64::from(level) * b.world_scaling.mlevel_divisor / 100.0) as i32
+}
+
 /// As `MELD_GEAR_TIER` dresses a hero.
 fn dressed(b: &Balance, class: CharacterClass, tier: i32, seed: u64) -> GearBonus {
     let mut on = GearBonus::default();
@@ -592,7 +597,8 @@ fn a_party_may_learn_late_but_not_never() {
     let mut wins = [0; 3];
     for cell in deepest() {
         for (sum, play) in wins.iter_mut().zip([Play::Answers, Play::Learns, Play::Ignores]) {
-            *sum += PARTIES.map(|(_, p)| played(&b, cell, p, cell.1, play, BY_HAND, FEW).wins).iter().sum::<u64>();
+            let gear = Some(own_tier(&b, cell.1));
+            *sum += PARTIES.map(|(_, p)| played_in(&b, cell, p, cell.1, gear, play, BY_HAND, FEW).wins).iter().sum::<u64>();
         }
     }
     let [answers, learns, never] = wins;
@@ -764,8 +770,7 @@ fn table_in_company_and_in_gear() {
         for players in [1, 2, 4] {
             show(cell, &format!("{players} players"), &MIXED.repeat(players), None);
         }
-        // A tier is 100 depth.
-        let tier = (f64::from(cell.1) * b.world_scaling.mlevel_divisor / 100.0) as i32;
+        let tier = own_tier(&b, cell.1);
         for (name, classes) in PARTIES {
             show(cell, &format!("{name}, geared"), classes, Some(tier));
         }
