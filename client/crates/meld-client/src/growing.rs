@@ -76,8 +76,8 @@ struct Speck {
     texels: f32,
 }
 
-fn roll(n: usize, salt: usize) -> f32 {
-    let mut x = (n as u32).wrapping_mul(0x9E37_79B9) ^ (salt as u32).wrapping_mul(0x85EB_CA6B);
+fn roll(n: usize, which: usize) -> f32 {
+    let mut x = (n as u32).wrapping_mul(0x9E37_79B9) ^ (which as u32).wrapping_mul(0x85EB_CA6B);
     x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
     ((x ^ (x >> 13)) & 0xFFFF) as f32 / 65535.0
 }
