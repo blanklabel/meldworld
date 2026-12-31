@@ -3979,15 +3979,15 @@ foreseen_less = 0.25          # what he has seen the party do most is worth this
 # What answers each kind of wind-up (DG-123). Ticks are 100 ms. [TUNABLE]
 [windups]
 # An ordinary creature's hits this much harder than it says, for being so long in coming.
-hits = 2.0
+hits = 2.3
 # JAWS land this long after the turn of the hero they are for comes up, so there is always a
 # turn to guard in, up to a limit. A hero too slow for that is passed over for a quicker one.
 jaws_notice_ticks = 20
 jaws_ticks_max = 90
 jaws_guarded = 0.5               # of what a guard already leaves
 # A BOSS's wind-up cannot be stopped by answering it, only weakened (a knock still stops one).
-boss_hits = 1.3                  # an unanswered one hits this much harder than it says
-boss_answered = 0.35             # what lands of one that was answered; plates take it down to this
+boss_hits = 2.0                  # an unanswered one hits this much harder than it says
+boss_answered = 0.6              # what lands of one that was answered; plates take it down to this
 boss_plates = 3                  # few, or a boss that cannot be stopped is untouchable half the fight
 # PLATES: each takes one blow whole, of any size, and its share off what is coming. One more for
 # every so many of the creature's levels, up to the most.
