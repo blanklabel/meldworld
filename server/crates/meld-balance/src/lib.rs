@@ -73,6 +73,7 @@ pub struct Balance {
     pub multiplying: Multiplying,
     pub banquet: Banquet,
     pub echoes: Echoes,
+    pub rabbit_run: RabbitRun,
 }
 
 /// Ometus's floor.
@@ -197,6 +198,17 @@ pub struct Railway {
     pub boiler_burst: f64,
     pub boiler_burst_kin: f64,
     pub cogwright_wound: f64,
+}
+
+/// `[rabbit_run]`: a rabbit, and how long it stays caught (DG-200).
+#[derive(Debug, Clone, Deserialize)]
+pub struct RabbitRun {
+    pub in_the_underfold: f64,
+    pub sees: f64,
+    pub caught: f64,
+    pub head_start: f64,
+    pub speeds: Vec<f64>,
+    pub gone_at: Vec<f64>,
 }
 
 /// `[multiplying]`: slimes that come apart and fungus that grows more of itself (DG-169).

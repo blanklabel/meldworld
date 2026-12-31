@@ -193,6 +193,8 @@ struct RawDungeon {
     #[serde(default)]
     aside: Option<String>,
     #[serde(default)]
+    detour: Option<String>,
+    #[serde(default)]
     boss_tiers: Vec<Vec<String>>,
     #[serde(default)]
     boss_hp_percent: BTreeMap<String, u32>,
@@ -621,6 +623,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
         arenas,
         below: raw.below,
         aside: raw.aside,
+        detour: raw.detour,
         beyond: None,
     })
 }
@@ -730,12 +733,13 @@ fn parse_legend(ch: char, spec: &str) -> Result<LegendEntry, DungeonError> {
             "censer" => (KindTag::Living, ObjectKind::Censer),
             "dish" => (KindTag::Living, ObjectKind::Dish),
             "seat" => (KindTag::Living, ObjectKind::Seat),
+            "burrow" => (KindTag::Living, ObjectKind::Burrow),
             // Every square of one wide gate, waiting on the same thing.
             "gate" => {
                 let on = toks.get(2).ok_or_else(|| bad("a `*` gate needs what opens it"))?;
                 (KindTag::Living, ObjectKind::Gate { when: Condition::Ref(on.to_string()) })
             }
-            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark, glow, runner, censer, dish, seat, twin, seal, stone, bell and span can be `*`")),
+            _ => return Err(bad("only spawn, chest, node, trap, gate, skin, drip, lump, lamp, live, signal, den, cap, softbed, bed, dark, glow, runner, censer, dish, seat, burrow, twin, seal, stone, bell and span can be `*`")),
         };
         return Ok(LegendEntry {
             kind_tag,

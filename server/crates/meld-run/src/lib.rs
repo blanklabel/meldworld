@@ -1089,6 +1089,10 @@ pub fn enemy_fighters(
                 }
                 "learner" => f.learns = Some(meld_battle::Learns { mult: g.learner_mult, was: None }),
                 "grey_echo" => f.repays = Some(balance.echoes.echo_repays),
+                kind if meld_world::RABBITS.contains(&kind) => {
+                    let nth = meld_world::RABBITS.iter().position(|r| *r == kind);
+                    f.bolts_at = nth.and_then(|n| balance.rabbit_run.gone_at.get(n)).copied().or(Some(0.5));
+                }
                 "late_one" => {
                     let e = &balance.echoes;
                     f.late = Some(meld_battle::Late { hit: e.late_hit, guarded: e.late_guarded, turns: e.late_turns });

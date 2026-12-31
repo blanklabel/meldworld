@@ -95,6 +95,9 @@ fn outline(look: &str) -> (&'static [(f32, f32)], (f32, f32)) {
         "bone_hive" => (&[(0.0, 0.16), (0.40, 0.05), (1.00, 0.13), (1.55, 0.04), (2.0, 0.0)], (0.16, 0.24)),
         "still_point" => (&[(0.0, 0.14), (0.08, 0.14), (0.10, 0.05), (0.18, 0.05), (0.20, 0.0), (1.80, 0.0), (1.84, 0.10), (2.0, 0.0)], (0.0, 0.0)),
         "gathering" => (&[(0.0, 0.26), (0.14, 0.24), (0.32, 0.12), (0.58, 0.04), (0.92, 0.01), (1.26, 0.07), (1.56, 0.15), (1.76, 0.13), (1.90, 0.06), (2.0, 0.0)], (0.07, 0.16)),
+        "rabbit_run" => (&[(0.0, 0.20), (0.24, 0.07), (0.80, 0.03), (1.34, 0.08), (1.70, 0.16), (1.88, 0.20), (2.0, 0.0)], (0.12, 0.22)),
+        "long_burrow" => (&[(0.0, 0.26), (0.30, 0.10), (0.72, 0.02), (1.20, 0.06), (1.62, 0.20), (1.86, 0.27), (2.0, 0.0)], (0.14, 0.24)),
+        "inside_it" => (&[(0.0, 0.30), (0.22, 0.18), (0.46, 0.05), (0.90, 0.02), (1.30, 0.12), (1.58, 0.08), (1.84, 0.26), (2.0, 0.0)], (0.10, 0.26)),
         "velvet_hall" => (&[(0.0, 0.10), (0.14, 0.10), (0.16, 0.05), (0.68, 0.05), (0.70, 0.10), (0.78, 0.10), (0.80, 0.0), (1.80, 0.0), (1.84, 0.09), (2.0, 0.12), (2.0, 0.0)], (0.0, 0.0)),
         _ => (&[(0.0, 0.10), (0.12, 0.10), (0.14, 0.06), (0.25, 0.06), (0.27, 0.0), (1.80, 0.0), (1.84, 0.07), (1.94, 0.07), (2.0, 0.12), (2.0, 0.0)], (0.0, 0.0)),
     }
@@ -1311,6 +1314,216 @@ fn gathering_place(p: &mut Plan) {
     ];
 }
 
+fn carrot(s: &mut Shape, top: Vec3, long: f32, r: f32, root: Tile, leaf: Tile) {
+    s.lathe_at(top - Vec3::Y * long, &[(0.0, 0.008, 0.8), (long * 0.5, r * 0.62, 0.95), (long * 0.88, r, 1.1), (long, r * 0.5, 1.2)], 7, root, 0.05, 3);
+    for a in [-0.5f32, 0.0, 0.5] {
+        s.tube(&[top - Vec3::Y * 0.01, top + v(a * 0.12, 0.13, 0.02), top + v(a * 0.30, 0.20, 0.03)], 0.014, 0.022, 4, leaf);
+    }
+}
+
+/// A round way into the wall, too dark to see down, with something in it.
+fn hole(s: &mut Shape, at: Vec3, r: f32, [rim, dark, eyes]: [Tile; 3], sees: bool) {
+    let ring: Vec<Vec3> = (0..=14).map(|i| TAU * i as f32 / 14.0).map(|a| at + v(a.sin() * r, a.cos() * r * 0.94, 0.05)).collect();
+    s.tube(&ring, 0.075, 0.075, 6, rim);
+    s.quad([at + v(-r, -r * 0.94, 0.015), at + v(r, -r * 0.94, 0.015), at + v(r, r * 0.94, 0.015), at + v(-r, r * 0.94, 0.015)], dark, [0.1, 0.1, 0.9, 0.9], [0.5; 4]);
+    if sees {
+        let g = r * 0.62;
+        s.quad([at + v(-g, -g * 0.7, 0.03), at + v(g, -g * 0.7, 0.03), at + v(g, g * 0.7, 0.03), at + v(-g, g * 0.7, 0.03)], eyes, [0.0, 0.15, 1.0, 0.85], [1.3; 4]);
+    }
+}
+
+/// Two long ears out of a wall, one of them bent.
+fn ears(s: &mut Shape, root: Vec3, size: f32, skin: Tile, inner: Tile) {
+    for (side, bend) in [(-1.0f32, 0.10f32), (1.0, 0.62)] {
+        let path = |z: f32| {
+            [
+                root + v(side * 0.13, 0.0, z) * size,
+                root + v(side * 0.17, 0.50, 0.09 + z) * size,
+                root + v(side * (0.20 + bend * 0.20), 0.98, 0.12 + z) * size,
+                root + v(side * (0.22 + bend * 0.62), 1.42 - bend * 0.55, 0.16 + bend * 0.24 + z) * size,
+            ]
+        };
+        s.tube(&path(0.0), 0.13 * size, 0.045 * size, 8, skin);
+        s.tube(&path(0.075), 0.075 * size, 0.015 * size, 6, inner);
+    }
+}
+
+/// It was never a warren. This is what the rabbit was the front of.
+fn inside_it(p: &mut Plan) {
+    let (meat, bone, fur, void) = (stuff(0), stuff(1), stuff(2), stuff(3));
+    let (iris, wide, slit, deep) = (small(4), small(5), small(6), small(9));
+    let tooth = |s: &mut Shape, at: Vec3, turn: Quat, long: f32, r: f32| {
+        s.at(Transform::from_translation(at).with_rotation(turn), |s| {
+            s.lathe(&[(0.0, r, 0.8), (long * 0.55, r * 0.66, 1.0), (long, 0.0, 1.25)], 6, bone, 0.04, 3);
+        });
+    };
+    let ball = |s: &mut Shape, at: Vec3, r: f32, look: Tile| {
+        let round: Vec<(f32, f32, f32)> = (0..=8).map(|i| PI * i as f32 / 8.0).map(|a| (r - r * a.cos(), r * a.sin(), 0.75 + 0.4 * a / PI)).collect();
+        s.lathe_at(at - Vec3::Y * r, &round, 12, bone, 0.0, 0);
+        let (g, z) = (r * 0.80, r * 1.02);
+        s.quad([at + v(-g, -g, z), at + v(g, -g, z), at + v(g, g, z), at + v(-g, g, z)], look, [0.0, 0.0, 1.0, 1.0], [1.3; 4]);
+        for (from, bow) in [(1.0f32, 1.18f32), (-1.0, 1.10)] {
+            let lid: Vec<Vec3> = (0..=8).map(|i| PI * i as f32 / 8.0).map(|a| at + v(-a.cos() * r * 1.16, from * a.sin() * r * bow, r * 0.55)).collect();
+            s.tube(&lid, r * 0.26, r * 0.26, 6, fur);
+        }
+    };
+    let mouth = |s: &mut Shape, at: Vec3, wide: f32, high: f32, n: usize| {
+        s.quad([at + v(-wide, -high, 0.02), at + v(wide, -high, 0.02), at + v(wide, high, 0.02), at + v(-wide, high, 0.02)], deep, [0.1, 0.1, 0.9, 0.9], [1.1; 4]);
+        let rim: Vec<Vec3> = (0..=16).map(|i| TAU * i as f32 / 16.0).map(|a| at + v(a.sin() * wide, a.cos() * high, 0.08)).collect();
+        s.tube(&rim, 0.10, 0.10, 6, meat);
+        for i in 0..n {
+            let a = TAU * i as f32 / n as f32;
+            let from = at + v(a.sin() * wide * 0.92, a.cos() * high * 0.92, 0.12);
+            tooth(s, from, Quat::from_rotation_z(PI - a), 0.16 + 0.10 * roll(i as u32, 3), 0.045);
+        }
+    };
+    let rib = |s: &mut Shape, lean: f32| {
+        for (x, far) in [(-0.26f32, 0.30f32), (0.0, 0.42), (0.26, 0.32)] {
+            s.tube(&[v(x, 0.0, 0.05), v(x + lean, 0.55, far), v(x + lean * 1.5, 1.20, far + 0.08), v(x + lean, 1.76, far * 0.8), v(x, 2.10, 0.04)], 0.085, 0.060, 7, if x == 0.0 { pillar(0) } else { pillar(1) });
+        }
+    };
+    p.pillars = vec![draw(|s| rib(s, 0.05)), draw(|s| rib(s, -0.07))];
+    p.features = vec![
+        solid(|s| ball(s, v(0.0, 1.02, 0.06), 0.40, iris)),
+        solid(|s| mouth(s, v(0.0, 0.94, 0.04), 0.40, 0.56, 14)),
+        solid(|s| {
+            for (x, y, r, look) in [(-0.26, 1.42, 0.16, wide), (0.20, 1.24, 0.21, slit), (-0.12, 0.90, 0.14, slit), (0.30, 0.72, 0.12, iris), (-0.28, 0.48, 0.19, iris), (0.10, 0.36, 0.11, wide)] {
+                ball(s, v(x, y, 0.06), r, look);
+            }
+        }),
+        solid(|s| {
+            ears(s, v(0.0, 0.20, 0.12), 1.05, fur, meat);
+            ball(s, v(0.0, 0.34, 0.16), 0.15, slit);
+        }),
+        Piece { solid: hanging(tall(0), 0.0, 1.98, 1.0, 1.6), ..default() },
+        solid(|s| {
+            let at = v(0.0, 1.0, 0.03);
+            s.quad([at + v(-0.44, -0.66, 0.0), at + v(0.44, -0.66, 0.0), at + v(0.44, 0.66, 0.0), at + v(-0.44, 0.66, 0.0)], void, [0.0, 0.0, 1.0, 1.0], [1.3; 4]);
+            for side in [-1.0f32, 1.0] {
+                s.tube(&[v(side * 0.10, 1.76, 0.08), v(side * 0.46, 1.38, 0.13), v(side * 0.40, 0.90, 0.10), v(side * 0.48, 0.52, 0.13), v(side * 0.08, 0.26, 0.08)], 0.10, 0.07, 6, fur);
+            }
+        }),
+        solid(|s| {
+            for (i, (x, y)) in [(-0.22f32, 1.22f32), (0.22, 1.04), (0.0, 0.50)].into_iter().enumerate() {
+                mouth(s, v(x, y, 0.04), 0.17, 0.12, 8);
+                tooth(s, v(x, y - 0.10, 0.14), Quat::from_rotation_z(PI), 0.20 + 0.05 * i as f32, 0.04);
+            }
+        }),
+    ];
+    p.lamp = draw(|s| {
+        s.tube(&[v(0.0, 0.52, 0.0), v(0.06, 0.66, 0.16), v(-0.02, 0.50, 0.32), v(0.0, 0.18, 0.32)], 0.070, 0.026, 6, meat);
+        s.lathe_at(v(0.0, 0.10, 0.32), &[(0.0, 0.14, 0.8), (0.07, 0.10, 1.0), (0.12, 0.02, 1.1)], 9, fur, 0.05, 2);
+    });
+    p.bulb = draw(|s| s.lathe_at(v(0.0, -0.18, 0.32), &[(0.0, 0.0, 1.0), (0.05, 0.10, 1.0), (0.15, 0.145, 1.0), (0.25, 0.10, 1.0), (0.30, 0.0, 1.0)], 10, bone, 0.0, 0));
+    p.litter = vec![
+        draw(|s| {
+            for (x, z, a) in [(-0.14f32, 0.02f32, 0.5f32), (0.10, 0.10, -0.6), (0.02, -0.12, 0.1), (0.20, -0.08, -0.2)] {
+                tooth(s, v(x, 0.0, z), Quat::from_rotation_z(a), 0.20 + 0.10 * a.abs(), 0.055);
+            }
+        }),
+        draw(|s| ball(s, v(0.0, 0.10, 0.0), 0.12, slit)),
+        draw(|s| sprig(s, Vec3::ZERO, 0.6, small(0), 0.5)),
+        draw(|s| ears(s, v(0.0, 0.0, 0.0), 0.36, fur, meat)),
+        draw(|s| sprig(s, Vec3::ZERO, 0.5, small(3), 0.4)),
+        heap(meat, 29),
+    ];
+}
+
+/// A warren somebody has made nice: roots, a larder, and pictures of the family. Gone `wrong` it is
+/// the same rooms, and more of it is looking.
+fn warren(p: &mut Plan, wrong: bool) {
+    let (earth, bark, orange, plank) = (stuff(0), stuff(1), stuff(2), stuff(3));
+    let (leaf, dark, eyes) = (small(8), small(9), small(10));
+    let root = |s: &mut Shape, seed: u32| {
+        for i in 0..5 {
+            let a = -0.30 + 0.15 * i as f32;
+            let far = if wrong { 0.34 + 0.22 * roll(seed, i) } else { 0.16 + 0.24 * roll(seed, i) };
+            let bow = 0.12 * (roll(seed, i + 9) - 0.5);
+            s.tube(
+                &[v(a * 1.5, 2.06, 0.04), v(a + bow, 1.50, 0.10), v(a * 0.5 - bow, 0.95, 0.15), v(a + bow, 0.42, 0.12 + far * 0.4), v(a * 1.7, 0.02, far + 0.08)],
+                0.085,
+                0.045,
+                6,
+                if i % 2 == 0 { pillar(0) } else { pillar(1) },
+            );
+        }
+    };
+    let framed = |s: &mut Shape, x: f32, y: f32, tilt: f32, picture: Tile| {
+        s.at(go(x, y, 0.07).with_rotation(Quat::from_rotation_z(tilt)), |s| {
+            s.quad([v(-0.17, 0.0, 0.03), v(0.17, 0.0, 0.03), v(0.17, 0.40, 0.03), v(-0.17, 0.40, 0.03)], picture, [0.06, 0.0, 0.94, 1.0], [1.0; 4]);
+            for (at, size) in [(v(0.0, -0.045, 0.02), v(0.43, 0.05, 0.06)), (v(0.0, 0.40, 0.02), v(0.43, 0.05, 0.06)), (v(-0.19, 0.0, 0.02), v(0.05, 0.40, 0.06)), (v(0.19, 0.0, 0.02), v(0.05, 0.40, 0.06))] {
+                s.cuboid(at, size, plank, [0.8, 1.15]);
+            }
+        });
+    };
+    p.pillars = vec![draw(|s| root(s, 7)), draw(|s| root(s, 31))];
+    p.features = vec![
+        solid(|s| {
+            hole(s, v(0.0, 0.62, 0.05), 0.42, [bark, dark, eyes], true);
+            s.lathe_at(v(0.0, 0.0, 0.30), &[(0.0, 0.42, 0.7), (0.08, 0.30, 0.95), (0.13, 0.0, 1.05)], 10, earth, 0.16, 4);
+        }),
+        solid(|s| {
+            s.tube(&[v(-0.48, 1.62, 0.16), v(0.0, 1.50, 0.22), v(0.48, 1.62, 0.16)], 0.022, 0.022, 5, bark);
+            for (i, x) in [-0.36f32, -0.18, 0.0, 0.18, 0.36].into_iter().enumerate() {
+                carrot(s, v(x, 1.44 - 0.08 * (1.0 - (x * 2.2).powi(2)), 0.22), 0.34 + 0.10 * roll(i as u32, 4), 0.062, orange, leaf);
+            }
+            s.lathe_at(v(0.05, 0.0, 0.26), &[(0.0, 0.20, 0.6), (0.24, 0.25, 0.95), (0.28, 0.25, 1.1), (0.26, 0.20, 0.5)], 10, plank, 0.02, 5);
+            for (i, (x, z)) in [(-0.08, 0.22), (0.06, 0.32), (0.16, 0.22), (0.02, 0.20)].into_iter().enumerate() {
+                carrot(s, v(x, 0.40 + 0.04 * (i % 2) as f32, z), 0.20, 0.055, orange, leaf);
+            }
+        }),
+        solid(|s| {
+            framed(s, -0.24, 1.02, 0.05, small(4));
+            framed(s, 0.24, 1.16, -0.07, small(5));
+            framed(s, 0.02, 0.50, 0.03, small(6));
+        }),
+        solid(|s| {
+            for (x, y, r, sees) in [(-0.24, 1.36, 0.19, true), (0.26, 1.02, 0.23, wrong), (-0.16, 0.56, 0.26, true), (0.32, 0.36, 0.14, true)] {
+                hole(s, v(x, y, 0.05), r, [bark, dark, eyes], sees);
+            }
+        }),
+        Piece { solid: hanging(tall(0), 0.0, 1.98, 1.0, 1.5), ..default() },
+        solid(|s| {
+            for (y, wide) in [(0.62, 0.84), (1.16, 0.70)] {
+                s.cuboid(v(0.0, y, 0.15), v(wide, 0.05, 0.26), plank, [0.6, 1.1]);
+                for side in [-1.0f32, 1.0] {
+                    s.tube(&[v(side * wide * 0.36, y, 0.05), v(side * wide * 0.36, y - 0.16, 0.05), v(side * wide * 0.36, y, 0.24)], 0.018, 0.018, 4, bark);
+                }
+            }
+            for (i, (x, y)) in [(-0.28, 0.67), (0.02, 0.67), (0.27, 0.67), (-0.16, 1.21), (0.16, 1.21)].into_iter().enumerate() {
+                let (r, high) = (0.075 + 0.03 * roll(i as u32, 6), 0.16 + 0.08 * roll(i as u32, 7));
+                s.lathe_at(v(x, y, 0.16), &[(0.0, r * 0.8, 0.6), (high * 0.5, r, 0.95), (high * 0.9, r * 0.7, 1.05), (high, r * 0.75, 1.1), (high, 0.0, 1.2)], 9, if i % 2 == 0 { orange } else { earth }, 0.02, i as u32);
+            }
+        }),
+    ];
+    p.lamp = draw(|s| {
+        s.tube(&[v(0.0, 0.34, 0.0), v(0.02, 0.46, 0.18), v(0.0, 0.38, 0.32)], 0.050, 0.028, 6, bark);
+        s.tube(&[v(0.0, 0.38, 0.31), v(0.0, 0.22, 0.31)], 0.012, 0.012, 4, bark);
+        for (at, size) in [(v(0.0, 0.18, 0.31), v(0.24, 0.04, 0.24)), (v(0.0, -0.18, 0.31), v(0.24, 0.05, 0.24))] {
+            s.cuboid(at, size, plank, [0.8, 1.1]);
+        }
+        for (x, z) in [(-0.10, 0.21), (0.10, 0.21), (-0.10, 0.41), (0.10, 0.41)] {
+            s.tube(&[v(x, -0.14, z), v(x, 0.19, z)], 0.014, 0.014, 4, plank);
+        }
+    });
+    p.fires = vec![(v(0.0, -0.10, 0.31), 0.6)];
+    p.litter = vec![
+        draw(|s| {
+            for (x, z, turn) in [(-0.10f32, 0.0f32, 0.4f32), (0.14, 0.10, -0.9), (0.02, -0.12, 2.2)] {
+                s.at(go(x, 0.055, z).with_rotation(Quat::from_rotation_y(turn) * Quat::from_rotation_x(-PI * 0.5)), |s| carrot(s, Vec3::ZERO, 0.24, 0.055, orange, leaf));
+            }
+        }),
+        draw(|s| sprig(s, Vec3::ZERO, 0.6, small(0), 0.5)),
+        draw(|s| sprig(s, Vec3::ZERO, 0.55, small(1), 0.4)),
+        draw(|s| s.lathe_at(Vec3::ZERO, &[(0.0, 0.40, 0.7), (0.12, 0.24, 0.95), (0.19, 0.0, 1.1)], 9, earth, 0.22, 7)),
+        draw(|s| sprig(s, Vec3::ZERO, 0.5, small(3), 0.3)),
+        heap(earth, 23),
+    ];
+    if wrong {
+        p.features.push(solid(|s| ears(s, v(0.0, 0.10, 0.10), 1.0, small(4), stuff(2))));
+    }
+}
+
 pub(crate) fn plan(look: &str) -> Plan {
     let some = |high: f32, n: usize| (0..n).map(|i| wall(look, high, 1000 + i as u32 * 37)).collect();
     let mut p = Plan { tall: some(TALL, VARIANTS), low: some(LOW, VARIANTS), room: some(ROOM, VARIANTS), ..default() };
@@ -1327,6 +1540,9 @@ pub(crate) fn plan(look: &str) -> Plan {
         "velvet_hall" => velvet(&mut p),
         "still_point" => still_point(&mut p),
         "gathering" => gathering_place(&mut p),
+        "rabbit_run" => warren(&mut p, false),
+        "long_burrow" => warren(&mut p, true),
+        "inside_it" => inside_it(&mut p),
         _ => oubliette(&mut p),
     }
     p
