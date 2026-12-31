@@ -83,9 +83,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Acts | | 12% per sound to whoever made it, to 35% |
 | **hollowbishop**, second stage | `Kneels`: strike each Penitent to its feet, or leave them praying | Acts | | Nothing; they pray on |
 | **hollowbishop**, third stage | `Collects`: strike each one before he drinks it, and guard if he asks for you | Acts | yes | Each one drunk makes his next spell bigger; 30% to a hero he drinks from |
-| **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 28% |
-| **ironmaw**, second stage | `Poles`: two heroes are drawn together; one guards and the other has just struck | Acts | yes | 24% to both, and it takes something more |
-| **ironmaw**, third stage | `Spikes`: guard as the needle meant for you comes | Acts | yes | 18% for each one not caught |
+| **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 10% |
+| **ironmaw**, second stage | `Poles`: two heroes are drawn together; one guards and the other has just struck | Acts | no | 22% to both, and it takes something more |
+| **ironmaw**, third stage | `Spikes`: guard as the needle meant for you comes | Acts | no | 18% for each one not caught |
 | **weepingcolossus** | `Timing`: guard while it is shut, strike when the light shows | Acts | while shut | 18% to all |
 | **weepingcolossus**, second stage | `Chained`: each of the two tied heroes strikes while the other guards | Acts | yes | 28% to both |
 | **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
