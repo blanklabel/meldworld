@@ -92,7 +92,7 @@ impl Battle {
         f.fade = Some(Fade { life: f64::from(f.hp), room, below, per_ms: room / ms.max(self.tick_ms) });
         let mut out = vec![self.mark(i, FADING)];
         let f = &mut self.fighters[i];
-        let blow = f.channel.is_some_and(|w| f.signals.is_some() || f.abilities[w.ability].hurts());
+        let blow = f.channel.is_some_and(|w| f.signals.is_some() || w.grows.is_some() || f.abilities[w.ability].hurts());
         if f.past_striking() && blow {
             f.channel = None;
             f.gauge = 0.0;

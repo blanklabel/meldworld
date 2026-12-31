@@ -2038,7 +2038,8 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
   the stair, so the run stops there. The two lessons that stop a fight (`guide.rs`, DG-104) never
   come under autoplay: use `meld-game-hands` on a fresh account to see them.
-- **`MELD_SPLIT=1`** with `MELD_BATTLE=1` shows a slime coming apart, over and over.
+- **`MELD_SPLIT=split|spores|howl`** with `MELD_BATTLE=1` shows a slime coming apart, a fungus growing
+  another or a wolf calling one, over and over. These three are wind-ups with no tell (`growing.rs`).
 - **`MELD_WINDOW_AT=<x>,<y>`** with `MELD_WINDOWED=1` creates the window there, in desktop
   pixels, without taking the keyboard, so a run opens on the screen its watcher wants. Add
   `MELD_OFFSCREEN=1` to keep it under the other windows and still capture.
