@@ -285,6 +285,7 @@ A hero's gauge is sent as full only while the server will accept an order for th
    - **Eye:** a crit shuts it, and `boss_answered` lands. The mark comes down at once (`tell_met`).
    - **Swell:** left alone it still goes off, for `boss_answered`. Struck, it bursts on whoever struck it, at full.
    - **A wind-up never contradicts an open move** (`Watch::bars`). No plates or eye starts while the move wants blows held; no swell while it wants blows on the boss, or forbids the same order twice running. A rebuke that would break this waits.
+   - A boss nobody can beat (the garden's last) stops winding up once its patience runs out, and plates no longer stop its blows, so its fight still ends.
    - The Sunken Garden's Briar Lord has none of this. His fight never changes (`bosses::fights_as_he_always_did`): his wind-ups all want a guard, and an answered move staggers him.
 5. A guarding hero takes `defend_damage_reduction` off abilities as well as basic attacks. The first delve's guide tells new players what answers each kind ([dungeons.md](dungeons.md), `DG-104`).
 6. A hero's blow on a creature at or past `cut_off_from` of its gauge, whose turn has not arrived, takes `cut_off_gauge_loss` off it. This happens once per turn of that creature's own. Creatures cannot do it to heroes, and nobody can do it to a boss: a party would do better swinging than answering its trial.

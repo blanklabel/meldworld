@@ -132,7 +132,10 @@ impl Battle {
     /// A standing plate takes a blow whole and breaks, and stops the rest of that blow too. What
     /// burns or bleeds it is already behind them.
     pub(super) fn plate_takes(&mut self, t: usize) -> Option<Vec<ResolvedEffect>> {
-        self.active_actor.filter(|&by| by != t)?;
+        let by = self.active_actor.filter(|&by| by != t)?;
+        if self.out_of_patience(by) {
+            return None;
+        }
         if self.warded.contains(&t) {
             return Some(Vec::new());
         }
