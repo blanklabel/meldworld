@@ -3991,9 +3991,6 @@ impl WorldActor {
                     if meld_proto::warbands::is_raid(m.expects_parties) {
                         tag.push_str(&format!(":parties:{}", m.expects_parties));
                     }
-                    if m.encounter_class == "elite" && !m.affix.is_empty() {
-                        tag.push_str(&format!(":twist:{}", m.affix));
-                    }
                     if m.held_for > 0.0 {
                         tag.push_str(":held");
                     }
