@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PARTED_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -21,6 +21,8 @@ pub(crate) enum Said {
     Home,
     /// Its finger has moved, or come back.
     Moved,
+    /// Its wings have fallen open: the words turn to say so.
+    Parted,
 }
 
 pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
@@ -30,6 +32,7 @@ pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
         "trial_missed" => Some(Said::Missed),
         "trial_over" => Some(Said::Over),
         MOVED_STATUS => Some(Said::Moved),
+        PARTED_STATUS => Some(Said::Parted),
         _ => None,
     })
 }
@@ -85,6 +88,8 @@ impl TrialFeed {
                         now.moves += 1;
                     }
                 }
+                // The boss wears it (`HOLD_TOKEN`).
+                Said::Parted => {}
                 Said::Over => {
                     self.settled = true;
                     self.now = None;
@@ -408,6 +413,23 @@ mod tests {
         assert_eq!(order(&plates, "h", true), guard);
         plates.combatants[0].statuses.push(GUARD_TOKEN.into());
         assert_eq!(order(&plates, "h", true), strike("b"));
+    }
+
+    /// Or it is drawn twice, once as a bubble.
+    #[test]
+    fn everything_the_words_say_is_known_to_be_theirs() {
+        for status in ["trial_opened", "trial_answered", "trial_missed", "trial_over", MOVED_STATUS, PARTED_STATUS] {
+            let said = [HitEffect {
+                target: "b".into(),
+                kind: "status".into(),
+                amount: None,
+                hp_after: 1,
+                crit: false,
+                modifier: None,
+                status: Some(status.into()),
+            }];
+            assert!(said_by(&said).is_some(), "{status}");
+        }
     }
 
     #[test]
