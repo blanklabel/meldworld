@@ -72,7 +72,6 @@ pub(crate) fn raise_the_water(
         }
         return;
     };
-    // It drains away with it.
     let to = now.map_or(-1.2, |d| d as f32);
     flood.deep += (to - flood.deep) * (1.0 - (-time.delta_secs() * 1.6).exp());
     if now.is_none() && flood.deep < -0.9 {

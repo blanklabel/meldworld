@@ -820,7 +820,7 @@ pub const TRIALS: &[Trial] = &[
         missed: Missed::PaidOnTheWay,
         bodies: Some(Bodies { name: "Drowned", count: 3, acts: false }),
         quick: false,
-        tell: "The Drowned take hold",
+        tell: "Hands reach up out of the water",
         answered_text: "They let go, and sink",
         missed_text: "Somebody is under the water",
     },
@@ -1281,7 +1281,9 @@ mod tests {
             assert_eq!(t.bodies.is_some(), about, "{}", t.boss);
             assert!(t.bodies.is_none_or(|b| b.count > 0), "{}", t.boss);
             // Or striking the boss past the body would be the better play.
-            assert!(t.bodies.is_none() || t.shell || t.watch.goes_home() || t.watch.forgives(), "{}", t.boss);
+            // Those who are held answer by guarding, whatever the free one strikes.
+            let guarded = t.watch == Watch::Holds;
+            assert!(t.bodies.is_none() || t.shell || t.watch.goes_home() || t.watch.forgives() || guarded, "{}", t.boss);
         }
     }
 
