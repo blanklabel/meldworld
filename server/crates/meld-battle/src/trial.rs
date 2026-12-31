@@ -68,6 +68,7 @@ pub(super) struct Open {
     pub(super) tie: sorrow::Tie,
     pub(super) hunt: gloam::Hunt,
     pub(super) reach: scrap::Reach,
+    pub(super) fire: cinders::Fire,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -267,7 +268,7 @@ impl Battle {
             let hangs = self.hangs();
             let shut = open.is_some_and(|o| o.row.shell && !cracked(o)) && !hangs;
             let shell = if shut { t.tune.shell_damage_mult } else { 1.0 };
-            let cracked = if self.tick_count < t.cracked_until || hangs { t.tune.open_damage_mult } else { 1.0 };
+            let cracked = if self.tick_count < t.cracked_until || hangs || self.core_is_bare() { t.tune.open_damage_mult } else { 1.0 };
             shell * cracked * t.tune.grudge_hide.powf(held) * self.plates_soften(i)
         } else if self.fighters[i].kind == CombatantKind::Player {
             if self.enfolded(i) {
@@ -425,6 +426,19 @@ impl Battle {
                 let least = self.opened().map_or(0.0, |o| o.need) / blows.max(1.0);
                 (least - f64::from(dealt)).max(0.0)
             }
+            Watch::Passed if mark == Some(i) && (guards || landed && strikes) => {
+                if !guards {
+                    hurts = self.trial.as_ref().map_or(0.0, |t| t.stages.tune.fire_returns);
+                    self.throws_a_cinder(boss);
+                }
+                self.passes_it_on(i, !guards);
+                0.0
+            }
+            Watch::Both if landed && strikes && mark == Some(i) => f64::from(!self.burns_with_few() || guarded),
+            Watch::Both if landed && strikes => {
+                hurts = self.trial.as_ref().map_or(0.0, |t| t.stages.tune.both_burn);
+                0.0
+            }
             Watch::Reach if landed && strikes => {
                 hurts = self.struck_at_a_reach();
                 0.0
@@ -485,6 +499,8 @@ impl Battle {
             | Watch::Prey
             | Watch::Reach
             | Watch::Verse
+            | Watch::Passed
+            | Watch::Both
             | Watch::Volley => 0.0,
         };
         let offends = match watch {
@@ -493,8 +509,12 @@ impl Battle {
             Watch::Timing => early && strikes,
             Watch::Wings => strikes && self.opened().is_some_and(|o| !o.tie.opened && o.mark != Some(i)),
             Watch::Echo => repeats,
+            Watch::Both => landed && strikes && mark != Some(i),
             _ => false,
         };
+        if offends {
+            self.throws_a_cinder(boss);
+        }
         let next = (matches!(watch, Watch::Bare | Watch::Among) && done > 0.0).then(|| self.another_bare()).flatten();
         if let Some((o, _)) = self.opened_by(boss) {
             o.done += done;
@@ -692,6 +712,8 @@ impl Battle {
             Watch::Reach => (t_stages.reach_rest_ticks + t_stages.lone_reach_ticks) * (t_stages.reaches as u64 + 1),
             Watch::Wake | Watch::Duet => tune.wake_window_ticks,
             Watch::Verse => t_stages.verse_ticks,
+            Watch::Passed => t_stages.fire_first_ticks * 2,
+            Watch::Both => t_stages.both_ticks,
             Watch::RefrainStrikes | Watch::Silence => tune.refrain_window_ticks,
             Watch::Timing => tune.fold_ticks + tune.crack_ticks,
             Watch::Breath => tune.breath_draw_ticks + tune.breath_hold_ticks,
@@ -759,6 +781,7 @@ impl Battle {
                 Watch::Volley => hands.shots.len() as f64,
                 Watch::Chained => Battle::chain_needs(&tie.ends, boss, &t_stages),
                 Watch::Wings => t_stages.heart_blows as f64,
+                Watch::Both => t_stages.both_blows as f64,
                 Watch::Feed => (able.len() * tune.feed_blows_per_hero).max(tune.feed_least) as f64,
                 _ => 1.0,
             },
@@ -771,6 +794,7 @@ impl Battle {
             tie,
             hunt: gloam::Hunt::begin(now),
             reach: scrap::Reach::begin(now),
+            fire: cinders::Fire::begin(now, t_stages.fire_first_ticks),
         };
         open.need = self.blows_wanted(&open, &tune, able.len());
 
@@ -909,6 +933,7 @@ impl Battle {
         self.slip_away();
         self.lunge(events);
         self.reach_out(events);
+        self.the_fire_burns(events);
         self.grieve();
         self.rain_falls(events);
         self.hold_the_stage();
@@ -924,7 +949,7 @@ impl Battle {
         let gorged = row.watch == Watch::Feed && o.done > o.need;
         let none_left = row.watch.goes_home() && o.roads.iter().all(|r| !self.crawls(r.0));
         let spent = row.watch == Watch::Volley && o.hands.shots.is_empty();
-        let over = gorged || none_left || spent || o.hunt.over || o.reach.over(&t.stages.tune) || self.tick_count >= o.ends_at;
+        let over = gorged || none_left || spent || o.hunt.over || o.reach.over(&t.stages.tune) || o.fire.over(&t.stages.tune) || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
@@ -943,6 +968,8 @@ impl Battle {
             }
             Watch::Reach => o.reach.over(&t.stages.tune) && o.reach.lost == 0,
             Watch::Marked | Watch::Wake | Watch::Duet | Watch::Brace => o.done >= o.need,
+            Watch::Passed => o.fire.over(&t.stages.tune) && o.fire.clean(),
+            Watch::Both => o.done >= self.both_wants(o),
             Watch::Verse => over && self.singing().is_empty(),
             // Capped at what the standing heroes could give.
             Watch::Prey => o.hunt.over && !o.hunt.lost && o.hunt.missed == 0,
@@ -981,7 +1008,7 @@ impl Battle {
             || self.a_hand_is_lost(o)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
             || self.fighters[boss].fade.is_some()
-            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Prey)).is_some_and(|m| {
+            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Prey | Watch::Passed)).is_some_and(|m| {
                 let f = &self.fighters[m];
                 let helpless = match row.watch {
                     Watch::Marked | Watch::Brace | Watch::Wavers => !self.can_answer(m),
@@ -1274,6 +1301,7 @@ impl Battle {
                 Watch::Wings => o.tie.opened,
                 Watch::Prey => self.hangs(),
                 Watch::Reach => self.arm_is_out(),
+                Watch::Both => self.burns_with_few(),
                 _ => false,
             };
             let need = o.need + o.tighter(&t.tune);
@@ -1286,6 +1314,8 @@ impl Battle {
                     });
                     Some((f64::from(hp) / f64::from(max.max(1)), None))
                 }
+                Watch::Passed => Some((to_go(o.fire.been as f64, t.stages.tune.fire_jumps as f64).0, None)),
+                Watch::Both => Some((to_go(o.done, self.both_wants(o)).0, None)),
                 Watch::Reach => Some(to_go((o.reach.won + o.reach.lost) as f64, t.stages.tune.reaches as f64)),
                 Watch::Plates | Watch::Patched => {
                     let (have, want) = self.plates_up(o, &t.tune);
@@ -1343,6 +1373,7 @@ impl Battle {
                 Watch::Volley => (o.hands.from, o.hands.at),
                 Watch::Prey if turned => (o.hunt.from, o.hunt.hangs_until),
                 Watch::Prey => (o.hunt.from, o.turns_at),
+                Watch::Passed => (o.fire.from, o.fire.at),
                 Watch::Reach if turned => (o.reach.from, o.reach.out_until),
                 Watch::Reach => (o.reach.from, o.turns_at),
                 Watch::Wavers => (o.turns_at, o.ends_at),
@@ -1386,6 +1417,8 @@ impl Battle {
                 | Watch::Chained
                 | Watch::Wings
                 | Watch::Prey
+                | Watch::Passed
+                | Watch::Both
                 | Watch::Volley => t.stance.iter().copied().collect(),
                 Watch::RefrainStrikes | Watch::Feed => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
                 _ => Vec::new(),

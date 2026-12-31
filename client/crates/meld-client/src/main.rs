@@ -115,6 +115,7 @@ mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod changing; // a boss whose fight has stages, changing its look
 mod gloam; // DG-209: the Gloamhound's Shades, and the dark they bring
 mod choir; // DG-211: the Choirmother's Choristers
+mod cinders; // DG-212: the Pyrewarden's Cinders
 mod chat; // the chat box
 mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
@@ -1312,7 +1313,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
-                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct),
+                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct, cinders::burn),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,

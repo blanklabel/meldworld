@@ -367,6 +367,19 @@ pub struct BossStages {
     pub verse_ticks: u64,
     pub verse_hit: f64,
     pub verse_per_voice: f64,
+    pub cinders_most: usize,
+    pub cinder_hp_mult: f64,
+    pub fire_first_ticks: u64,
+    pub fire_ticks: u64,
+    pub lone_fire_ticks: u64,
+    pub fire_jumps: usize,
+    pub fire_burn: f64,
+    pub fire_returns: f64,
+    pub both_ticks: u64,
+    pub both_blows: usize,
+    pub both_others_ask: usize,
+    pub lone_both_blows: usize,
+    pub both_burn: f64,
 }
 
 /// Every hit is a share of the hero's max HP.

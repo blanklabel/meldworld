@@ -33,6 +33,7 @@ mod storm;
 mod kept;
 mod scrap;
 mod choir;
+mod cinders;
 mod gloam;
 #[cfg(test)]
 mod gloam_tests;
@@ -40,6 +41,8 @@ mod gloam_tests;
 mod scrap_tests;
 #[cfg(test)]
 mod choir_tests;
+#[cfg(test)]
+mod cinders_tests;
 mod tells;
 mod stages;
 #[cfg(test)]

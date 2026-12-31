@@ -279,7 +279,8 @@ impl Battle {
             Watch::Volley => o.hands.shots.is_empty() && o.hands.wasted && o.hands.missed == 0,
             Watch::Chained => o.tie.ends.iter().any(|e| self.fighters[*e].kind == CombatantKind::Player && !self.can_answer(*e)),
             Watch::Prey => o.hunt.over && o.hunt.lost && o.hunt.missed == 0,
-            Watch::Reach | Watch::Patched => self.able().is_empty(),
+            Watch::Reach | Watch::Patched | Watch::Passed => self.able().is_empty(),
+            Watch::Both => o.mark.is_none_or(|m| !self.can_answer(m)),
             Watch::Wings => !o.tie.opened && o.mark.is_some_and(|m| !self.can_answer(m)),
             _ => false,
         }

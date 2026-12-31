@@ -1,7 +1,7 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210) and the Choirmother (DG-211), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211) and the Pyrewarden (DG-212), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -151,7 +151,7 @@ longer, or a hero alone could never quiet three of them at once.
 
 A furnace in armor, blue fire on his fists and a red core. **Builds:** *cinders*. Every blow that feeds
 his fire throws out a Cinder, a small burning thing that stands by him and warms the core. Each is a
-step of power. A party that makes no mistakes never sees one.
+step of power. A party that makes no mistakes never sees one. Built in DG-212.
 
 | | |
 |---|---|

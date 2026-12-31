@@ -155,6 +155,23 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.46, 0.44, 0.52) * lost,
             ..plain
         },
+        Kind::Passed => Look {
+            tint: Vec3::new(1.12, 0.86, 0.70),
+            saturation: 0.85,
+            dark: mix(0.62, 0.86, near) * (1.0 - 0.6 * won),
+            spot: hero,
+            radius: mix(0.42, 0.26, near),
+            flare: Vec3::new(0.60, 0.24, 0.06) * lost,
+            ..plain
+        },
+        Kind::Both => Look {
+            tint: Vec3::new(1.02, 0.90, 1.06),
+            saturation: 0.95,
+            dark: mix(0.55, 0.78, near) * (1.0 - 0.6 * won),
+            radius: 0.46,
+            flare: Vec3::new(0.20, 0.40, 0.62) * lost,
+            ..plain
+        },
         Kind::Fire => Look {
             tint: Vec3::new(1.22, 0.78, 0.50),
             saturation: 0.95,

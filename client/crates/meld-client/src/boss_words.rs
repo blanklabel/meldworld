@@ -18,6 +18,7 @@ use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, P
 mod gloam;
 mod scrap;
 mod choir;
+mod cinders;
 mod little;
 mod major;
 mod sorrow;
@@ -107,6 +108,8 @@ pub(crate) enum Kind {
     Reach = 32,
     Duet = 33,
     Verse = 34,
+    Passed = 35,
+    Both = 36,
 }
 
 impl Kind {
@@ -288,6 +291,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::HushJolt),
         answered: Cue::HushLift,
         missed: Cue::HushSeal,
+    },
+    Row {
+        boss: "pyrewarden",
+        row: 1,
+        kind: Kind::Passed,
+        hold: 0.9,
+        opens: Cue::FireWhoosh,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: None,
+        answered: Cue::FireOut,
+        missed: Cue::FireBurst,
+    },
+    Row {
+        boss: "pyrewarden",
+        row: 2,
+        kind: Kind::Both,
+        hold: 0.9,
+        opens: Cue::FireBurst,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: Some(Cue::FireFlare),
+        answered: Cue::FireOut,
+        missed: Cue::FireBurst,
     },
     Row {
         boss: "sepulcher",
@@ -789,7 +816,11 @@ impl Show {
                 None => self.cut = Some(0.0),
                 Some(now) => {
                     if now.phase == Phase::Open && now.home > self.input.home {
-                        play(if self.row.kind == Kind::Reach { Cue::PlatesLock } else { Cue::SlimeHome });
+                        play(match self.row.kind {
+                            Kind::Reach => Cue::PlatesLock,
+                            Kind::Passed => Cue::FireBurst,
+                            _ => Cue::SlimeHome,
+                        });
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding && self.row.kind == Kind::Wings {
                         // Nobody is marked once they are open.
                         self.was = self.input.marked.clone();
@@ -826,7 +857,11 @@ impl Show {
                     }
                     if now.phase == Phase::Open && now.marked != self.input.marked && now.marked.is_some() && self.points_on() {
                         (self.was, self.swung) = (self.input.marked.clone(), 0.0);
-                        play(if self.row.kind == Kind::Prey { Cue::JawsStrain } else { Cue::ThornCreak });
+                        play(match self.row.kind {
+                            Kind::Prey => Cue::JawsStrain,
+                            Kind::Passed => Cue::FireFlare,
+                            _ => Cue::ThornCreak,
+                        });
                     }
                     self.input = now.clone();
                 }
@@ -880,7 +915,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Passed)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -1261,6 +1296,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Reach => scrap::reach(&scene, page),
         Kind::Duet => choir::duet(&scene, page),
         Kind::Verse => choir::verse(&scene, page),
+        Kind::Passed => cinders::passed(&scene, page),
+        Kind::Both => cinders::both(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2629,6 +2666,7 @@ pub(crate) fn reset_boss_words(mut words: ResMut<BossWords>) {
 pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
 pub(crate) const CHORISTER: &str = "Chorister";
+pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
 pub(crate) const COGWRIGHT: &str = "Cogwright";
 pub(crate) const POD: &str = "Pod";
@@ -2651,6 +2689,7 @@ pub(crate) fn summoned_look(
         crate::allfather::SLIMELING => {
             Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }
+        CINDER => Some((crate::cinders::frames(&wa.server), Color::WHITE, crate::cinders::SIZE)),
         CHORISTER => Some((crate::choir::frames(&wa.server), Color::WHITE, crate::choir::SIZE)),
         SHADE => Some((crate::gloam::shade_frames(&wa.server), Color::WHITE, crate::gloam::SHADE_SIZE)),
         _ => None,

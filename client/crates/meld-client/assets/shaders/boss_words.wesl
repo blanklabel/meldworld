@@ -46,6 +46,8 @@ const KIND_PREY:   f32 = 31.0;
 const KIND_REACH:  f32 = 32.0;
 const KIND_DUET:   f32 = 33.0;
 const KIND_VERSE:  f32 = 34.0;
+const KIND_PASSED: f32 = 35.0;
+const KIND_BOTH:   f32 = 36.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -232,6 +234,15 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(vec3<f32>(0.62, 0.62, 0.74), vec3<f32>(2.1, 2.0, 2.2), v) * (1.0 + slope * 0.25);
         s.rgb = mix(s.rgb, vec3<f32>(0.30, 0.30, 0.38), w);
         s.rim = mix(vec3<f32>(0.08, 0.07, 0.14), vec3<f32>(0.42, 0.30, 0.10), v);
+    } else if (kind == KIND_PASSED) {
+        let ember = mix(vec3<f32>(0.62, 0.26, 0.14), vec3<f32>(2.3, 0.95, 0.24), v) * (1.0 + slope * 0.25);
+        s.rgb = mix(ember, vec3<f32>(0.30, 0.29, 0.30), w);
+        s.rim = vec3<f32>(0.13, 0.03, 0.02);
+    } else if (kind == KIND_BOTH) {
+        // v is the hero's fire in it, w his own.
+        let theirs = mix(vec3<f32>(0.60, 0.30, 0.20), vec3<f32>(2.3, 1.05, 0.26), v);
+        s.rgb = mix(theirs, vec3<f32>(0.34, 1.35, 2.20), w) * (1.0 + slope * 0.25);
+        s.rim = mix(vec3<f32>(0.14, 0.03, 0.02), vec3<f32>(0.02, 0.05, 0.20), w);
     } else if (kind == KIND_REACH) {
         let rust = mix(vec3<f32>(0.34, 0.22, 0.17), vec3<f32>(0.62, 0.32, 0.16), smoothstep(0.35, 0.75, grain)) * (1.0 + slope * 0.6);
         s.rgb = mix(rust, vec3<f32>(2.5, 0.95, 0.24) * (0.75 + 0.35 * grain), v * smoothstep(0.02, 0.07, d));

@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, CAUGHT_STATUS, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PARTED_STATUS, PICKED_UP_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, BURNED_STATUS, CALLED_TOKEN, CAUGHT_STATUS, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PARTED_STATUS, PICKED_UP_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -41,7 +41,7 @@ pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
 }
 
 pub(crate) fn got_home(effects: &[HitEffect]) -> impl Iterator<Item = Said> + '_ {
-    effects.iter().filter(|e| matches!(e.status.as_deref(), Some(HOME_STATUS | PICKED_UP_STATUS))).map(|_| Said::Home)
+    effects.iter().filter(|e| matches!(e.status.as_deref(), Some(HOME_STATUS | PICKED_UP_STATUS | BURNED_STATUS))).map(|_| Said::Home)
 }
 
 /// Such lines get no speech bubble too.
