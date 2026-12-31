@@ -1576,7 +1576,7 @@ pub(crate) fn mock_ability(
         hitfx.acts.insert(actor.clone(), still.unwrap_or(0.0));
         hitfx.act_target.insert(actor.clone(), on);
         hitfx.moving.insert(actor.clone(), step);
-        arrives = feel.blink * footwork::LANDS;
+        arrives = footwork::secs(step, feel.blink) * footwork::LANDS;
     }
     fx.called.push(crate::ability_scene::Called { ability: key.into(), actor, touched, wait: arrives });
     *wait = (if still.is_some() { f32::MAX } else { 3.0 }, wait.1 + 1);

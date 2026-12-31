@@ -1326,7 +1326,8 @@ pub(crate) fn drive_battle_action_clips(
     // turn without an animation while its damage lands like everyone else's.
     let mut played: Vec<String> = Vec::new();
     for (ba, mut cs) in &mut q {
-        let early = hitfx.moving.contains_key(&ba.id) && hitfx.acts.get(&ba.id).is_some_and(|age| *age < footwork::OUT_AT * feel.blink);
+        let early = hitfx.moving.get(&ba.id).zip(hitfx.acts.get(&ba.id));
+        let early = early.is_some_and(|(step, age)| *age < footwork::strikes_at(*step) * footwork::secs(*step, feel.blink));
         if let Some(clip) = hitfx.act_clip.get(&ba.id).filter(|_| !early) {
             played.push(ba.id.clone());
             if let Some(play) = clip_for(clip, |c| cs.frames.clips.contains_key(c)) {
@@ -1350,12 +1351,16 @@ pub(crate) fn drive_battle_facing(
     at: Query<(&BattleActor, &Transform)>,
     mut q: Query<(&BattleActor, &mut hd2d::CharSprite)>,
 ) {
+    let runs = |id: &str| {
+        let on = hitfx.moving.get(id).zip(hitfx.acts.get(id));
+        on.is_some_and(|(step, age)| footwork::on_the_run(*step, age / footwork::secs(*step, feel.blink)))
+    };
     let past = |id: &str| {
         let Some(step) = hitfx.moving.get(id) else { return false };
         let stands = |id: &str| at.iter().find(|(a, _)| a.id == id).map(|(_, tf)| tf.translation);
         let (Some(age), Some(from)) = (hitfx.acts.get(id), stands(id)) else { return false };
         let to: Vec<Vec3> = hitfx.act_target.get(id).into_iter().flatten().filter_map(|t| stands(t)).map(|t| t - from).collect();
-        footwork::place(*step, age / feel.blink, &to, from).behind
+        footwork::place(*step, age / footwork::secs(*step, feel.blink), &to, from).behind
     };
     for (ba, mut cs) in &mut q {
         let stance = match battle.view(&ba.id) {
@@ -1368,6 +1373,9 @@ pub(crate) fn drive_battle_facing(
         };
         if cs.stance != stance {
             cs.stance = stance;
+        }
+        if runs(&ba.id) {
+            cs.still = 0.0;
         }
         let awaiting =
             past(&ba.id) || battle.active.as_deref() == Some(ba.id.as_str()) && battle.ready.contains(&ba.id);
@@ -1540,7 +1548,7 @@ pub(crate) fn animate_battle_actors(
             (Some(way), Some(from)) => {
                 let on = hitfx.act_target.get(&s.id).into_iter().flatten();
                 let to: Vec<Vec3> = on.filter_map(|t| at.get(t.as_str())).map(|t| *t - *from).collect();
-                let way = footwork::place(*way, lunge_age / feel.blink, &to, *from);
+                let way = footwork::place(*way, lunge_age / footwork::secs(*way, feel.blink), &to, *from);
                 (Vec3::new(way.off.x, 0.0, way.off.z), way)
             }
             _ => (toward * lunge, footwork::HOME),
@@ -4228,7 +4236,7 @@ pub(crate) fn advance_hit_fx(time: Res<Time>, feel: Res<BattleFeel>, run: Res<Tu
     let HitFx { acts, twice, moving, .. } = &mut *hitfx;
     acts.retain(|who, a| {
         *a += dt;
-        *a < if moving.contains_key(who) { feel.blink } else { feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 } }
+        *a < if let Some(step) = moving.get(who) { footwork::secs(*step, feel.blink) } else { feel.lunge_ttl + if twice.contains(who) { feel.other_hand } else { 0.0 } }
     });
     moving.retain(|who, _| acts.contains_key(who));
     twice.retain(|who| acts.contains_key(who));

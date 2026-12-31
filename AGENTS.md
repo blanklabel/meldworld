@@ -943,7 +943,7 @@ washes the screen only when it reached three or more bodies. Only when the actio
 else: an ability that damages *and* heals is a blow.
 
 **EACH ABILITY MOVES ITS FIGHTER IN ITS OWN WAY** (`DG-188`,
-[`footwork.rs`](client/crates/meld-client/src/footwork.rs)): one table says who rushes in, runs past, leaps,
+[`footwork.rs`](client/crates/meld-client/src/footwork.rs)): one table says who rushes in, runs past, charges, leaps,
 comes out behind, runs the whole line, weaves, flickers, jumps or stands. A new ability needs a row, and a
 test fails until it has one. Every move lands its blow at the same moment, and the numbers, the effect, the
 health ring and a death all wait for it. It is only a look: who is hit and how hard is the server's.

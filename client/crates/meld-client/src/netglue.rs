@@ -750,7 +750,7 @@ pub(crate) fn pump_net(
                 let show_elements = perks.0.hunter_threat > 0;
                 let step = ability.as_deref().map_or(footwork::Move::Stand, footwork::of);
                 let moves = step != footwork::Move::Stand;
-                let arrives = if moves { feel.blink * footwork::LANDS } else { 0.0 };
+                let arrives = if moves { footwork::secs(step, feel.blink) * footwork::LANDS } else { 0.0 };
                 let mut met: Vec<String> = Vec::new();
                 for e in effects.iter().filter(|e| e.target != actor) {
                     if !met.contains(&e.target) {
