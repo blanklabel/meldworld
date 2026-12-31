@@ -81,7 +81,8 @@ impl Battle {
         w.boss = !ordinary;
         if tell == Some(Tell::Plates) {
             let more = self.fighters[i].level.max(1) / self.windups.plates_every_levels.max(1);
-            w.plates = (i32::from(self.windups.plates) + more).min(self.windups.plates_most.into()) as u8;
+            let grown = (i32::from(self.windups.plates) + more).min(self.windups.plates_most.into()) as u8;
+            w.plates = if w.boss { self.windups.boss_plates } else { grown };
         }
         self.fighters[i].channel = Some(w);
     }
@@ -121,7 +122,10 @@ impl Battle {
     /// A standing plate takes a blow whole and breaks, and stops the rest of that blow too. What
     /// burns or bleeds it is already behind them.
     pub(super) fn plate_takes(&mut self, t: usize) -> Option<Vec<ResolvedEffect>> {
-        self.active_actor.filter(|&by| by != t)?;
+        let by = self.active_actor.filter(|&by| by != t)?;
+        if self.out_of_patience(by) {
+            return None;
+        }
         if self.warded.contains(&t) {
             return Some(Vec::new());
         }

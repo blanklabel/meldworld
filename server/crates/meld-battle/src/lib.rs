@@ -5795,7 +5795,7 @@ impl Battle {
         self.fighters[actor_i]
             .ability_ready_at
             .insert(idx, self.tick_count + cooldown.max(0) as u64);
-        if telegraph > 0 {
+        if telegraph > 0 && !self.out_of_patience(actor_i) {
             self.reset_gauge(actor_i);
             self.start_wind_up(actor_i, idx);
             events.extend(self.wind_up_of(actor_i));
@@ -7690,6 +7690,11 @@ impl Battle {
             );
         }
         effects
+    }
+
+    /// An unbeatable boss that no longer winds up or lies open.
+    fn out_of_patience(&self, i: usize) -> bool {
+        self.fighters[i].unbeatable && self.tick_count as f64 * self.tick_ms > self.unbeatable_patience_ms as f64
     }
 
     /// How much harder a hero is hit the longer they stand against a boss nobody can beat.

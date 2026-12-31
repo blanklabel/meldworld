@@ -866,13 +866,14 @@ impl Battle {
         }
         t.next_at = self.tick_count + t.tune.every_ticks;
         let fallen = self.bodies_fall(&o.bodies);
+        let waited = self.out_of_patience(boss);
         let res = if answered && self.fighters[boss].alive {
             self.reset_gauge(boss);
             if let Some(t) = self.trial.as_mut() {
                 t.grudge = t.grudge.saturating_sub(1);
                 // A colossus cracked early stays open to the end of its window.
                 let owed = if row.watch == Watch::Timing { o.ends_at } else { 0 };
-                t.cracked_until = owed.max(self.tick_count + t.tune.open_ticks);
+                t.cracked_until = if waited { 0 } else { owed.max(self.tick_count + t.tune.open_ticks) };
                 t.next_at = t.cracked_until + t.tune.every_ticks;
             }
             let mut effects = vec![self.trial_effect(boss, "trial_answered")];

@@ -62,8 +62,12 @@ fn creature(battle: &Battle) -> &Fighter {
 }
 
 fn hit(battle: &mut Battle, amount: i32, crit: bool) -> Resolution {
-    let m = battle.idx("m").unwrap();
     let h = battle.idx("h0").unwrap();
+    hit_by(battle, h, amount, crit)
+}
+
+fn hit_by(battle: &mut Battle, h: usize, amount: i32, crit: bool) -> Resolution {
+    let m = battle.idx("m").unwrap();
     battle.active_actor = Some(h);
     let mut effects = battle.apply_damage(m, amount);
     battle.active_actor = None;
@@ -508,4 +512,42 @@ fn a_bar_is_never_shown_full_before_an_order_will_be_taken() {
         }
     }
     assert!(taken > 4);
+}
+
+#[test]
+fn answering_a_boss_weakens_its_wind_up_and_never_stops_it() {
+    for tell in [Tell::Jaws, Tell::Plates, Tell::Eye, Tell::Swell] {
+        let mut taken = [0, 0];
+        for answer in [false, true] {
+            let mut battle = facing(4, tell);
+            let m = battle.idx("m").unwrap();
+            battle.fighters[m].boss_kind = "nobody".into();
+            for _ in 0..3 {
+                let (_, target) = wind_up(&mut battle);
+                match tell {
+                    Tell::Jaws if answer => {
+                        let t = battle.idx(target.as_deref().expect("it names somebody")).unwrap();
+                        battle.fighters[t].defending = true;
+                    }
+                    Tell::Plates | Tell::Eye if answer => {
+                        for h in 0..4 {
+                            battle.plates_hit.clear();
+                            hit_by(&mut battle, h, 1, true);
+                        }
+                    }
+                    Tell::Swell if !answer => {
+                        hit(&mut battle, 1, false);
+                    }
+                    _ => {}
+                }
+                let at = creature(&battle).channel.expect("it is still coming").lands_at;
+                let took: i32 = let_it_land(&mut battle, at).iter().sum();
+                assert!(took > 0, "{tell:?} answered {answer}: it never landed");
+                assert!(!creature(&battle).staggered && creature(&battle).channel.is_none(), "{tell:?}");
+                taken[usize::from(answer)] += took;
+                battle.fighters.iter_mut().for_each(|f| (f.hp, f.defending, f.braced) = (f.max_hp, false, false));
+            }
+        }
+        assert!(taken[1] < taken[0], "{tell:?}: {} answered, {} not", taken[1], taken[0]);
+    }
 }

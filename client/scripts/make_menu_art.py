@@ -770,6 +770,18 @@ def ail(c, rows, other=BONE):
 
 
 AILS = {
+    "ail_open": ail((255, 214, 90), [
+        "ddd....ccc",
+        "dddd..cccc",
+        "ddd....ccc",
+        "dd..ee..cc",
+        "ddd.e..ccc",
+        "ddd..e.ccc",
+        "dd..ee..cc",
+        ".d..e...c.",
+        "..d....c..",
+        "...d..c...",
+    ]),
     "ail_blazed": ail((255, 209, 89), [
         "....d.....",
         "....d.....",

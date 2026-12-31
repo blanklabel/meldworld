@@ -653,6 +653,24 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn a_trial_bars_the_wind_ups_that_ask_the_opposite() {
+        use crate::abilities::Tell;
+        use Watch::*;
+        for w in Watch::ALL {
+            let (guard, plates, swell) = match w {
+                Plates | Brace => (false, false, true),
+                Breath | Timing | Feed => (true, true, true),
+                Guards | RefrainStrikes | Silence | Signals | Echo => (true, true, false),
+                Wake | Bare | Marked | Body | Pods | Homeward | Homecoming => (false, false, false),
+            };
+            assert!(!w.bars(Tell::Jaws), "{w:?}");
+            assert_eq!(w.bars(Tell::Plates), plates, "{w:?}");
+            assert_eq!(w.bars(Tell::Eye), guard, "{w:?}");
+            assert_eq!(w.bars(Tell::Swell), swell, "{w:?}");
+        }
+    }
+
+    #[test]
     fn every_named_boss_has_a_trial_from_the_start_or_at_injured() {
         for boss in crate::bosses::keys() {
             assert!(trials_of(boss).next().is_some(), "{boss} asks nothing of the party");

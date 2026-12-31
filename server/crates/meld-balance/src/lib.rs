@@ -134,6 +134,7 @@ pub struct Windups {
     pub jaws_guarded: f64,
     pub boss_hits: f64,
     pub boss_answered: f64,
+    pub boss_plates: u8,
     pub plates: u8,
     pub plates_every_levels: i32,
     pub plates_most: u8,
