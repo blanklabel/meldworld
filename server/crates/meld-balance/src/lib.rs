@@ -334,6 +334,18 @@ pub struct BossStages {
     pub wings_open_ticks: u64,
     pub lone_wings_open_ticks: u64,
     pub wings_blows_per_hero: f64,
+    pub built_per_step: f64,
+    pub shade_every_turns: u32,
+    pub shades_most: usize,
+    pub eyes_move_ticks: u64,
+    pub eyes_hit: f64,
+    pub eyes_bite: f64,
+    pub bite_first_ticks: u64,
+    pub bite_next_ticks: u64,
+    pub bite_hit: f64,
+    pub bite_caught: f64,
+    pub hang_ticks: u64,
+    pub lone_hang_ticks: u64,
 }
 
 /// Every hit is a share of the hero's max HP.

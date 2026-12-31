@@ -1707,6 +1707,9 @@ pub(crate) fn grown_back(battle: &BattleData, c: &CombatantView) -> Option<f32> 
 
 /// The size a body that grows is drawn at: a Triplet on its way back up, or a pod on its way open.
 fn grown_to(battle: &BattleData, c: &CombatantView) -> Option<f32> {
+    if let Some(size) = crate::gloam::size(battle, c) {
+        return Some(size);
+    }
     if let Some(t) = tenths(&c.statuses, meld_proto::statuses::POD_TOKEN) {
         return Some(0.55 + 0.06 * t as f32);
     }

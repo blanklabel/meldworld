@@ -12,7 +12,7 @@ pub(super) struct TrialState {
     rows: Vec<&'static Trial>,
     pub(super) tune: BossTrials,
     ticks_per_sec: u64,
-    body: Option<Fighter>,
+    pub(super) body: Option<Fighter>,
     summoned: usize,
     pub(super) next_at: u64,
     /// Each is worth less than the last.
@@ -42,8 +42,8 @@ pub(super) struct Open {
     /// Tick: a `Timing` boss cracks, or a `Breath` is drawn and held.
     pub(super) turns_at: u64,
     pub(super) mark: Option<usize>,
-    bodies: Vec<usize>,
-    bare: Option<usize>,
+    pub(super) bodies: Vec<usize>,
+    pub(super) bare: Option<usize>,
     /// Who lifted it, and the tick it drops. For `Pods`, the pod cut and the tick it grows back.
     plates: Vec<(usize, u64)>,
     /// `Signals`: who each light stands on. `done` are out.
@@ -66,6 +66,7 @@ pub(super) struct Open {
     last_knock: Option<(u64, Option<usize>)>,
     pub(super) hands: stages::Pointing,
     pub(super) tie: sorrow::Tie,
+    pub(super) hunt: gloam::Hunt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,12 +139,23 @@ impl Order<'_> {
 
     /// The one enemy it is aimed at.
     pub(super) fn aim(&self, psyker: bool) -> Option<&str> {
+        self.target.filter(|_| self.aims(psyker))
+    }
+
+    /// At one enemy, and the boss if it says nobody.
+    fn aims(&self, psyker: bool) -> bool {
         use meld_proto::skills::{target_of, Target};
-        let aims = match self.ability(psyker) {
+        match self.ability(psyker) {
             Some(key) => target_of(key) == Target::Enemy,
             None => !psyker && self.action == BattleActionKind::Attack,
-        };
-        self.target.filter(|_| aims)
+        }
+    }
+}
+
+impl TrialState {
+    /// The first of its moves that is about bodies.
+    pub(super) fn first_bodies(&self) -> Option<trials::Bodies> {
+        self.rows.iter().find_map(|r| r.bodies)
     }
 }
 
@@ -215,7 +227,8 @@ impl Battle {
     /// The boss lying open, whose gauge stands still.
     pub(super) fn trial_cracked(&self) -> Option<usize> {
         let t = self.trial.as_ref()?;
-        (self.tick_count < t.cracked_until || self.tick_count < t.stages.turning_until).then_some(t.boss)
+        let still = self.tick_count < t.cracked_until || self.tick_count < t.stages.turning_until || self.hangs();
+        still.then_some(t.boss)
     }
 
     /// Whether `i` is holding a trial open that leaves it nothing but plain blows.
@@ -239,17 +252,21 @@ impl Battle {
         let open = t.open.as_ref();
         let mult = if i == t.boss {
             let cracked = |o: &Open| o.row.watch == Watch::Timing && self.tick_count >= o.turns_at;
-            let shut = open.is_some_and(|o| o.row.shell && !cracked(o));
+            if open.is_some_and(|o| o.row.watch == Watch::Among) && !self.sweeping() {
+                return 0.0;
+            }
+            let hangs = self.hangs();
+            let shut = open.is_some_and(|o| o.row.shell && !cracked(o)) && !hangs;
             let shell = if shut { t.tune.shell_damage_mult } else { 1.0 };
-            let cracked = if self.tick_count < t.cracked_until { t.tune.open_damage_mult } else { 1.0 };
+            let cracked = if self.tick_count < t.cracked_until || hangs { t.tune.open_damage_mult } else { 1.0 };
             shell * cracked * t.tune.grudge_hide.powf(held)
         } else if self.fighters[i].kind == CombatantKind::Player {
             if self.enfolded(i) {
                 return 0.0;
             }
-            (1.0 + t.tune.grudge_wrath * held) * self.dying_power(t.boss) * self.grief_power(t.boss)
-        } else if let Some(o) = open.filter(|o| o.bodies.contains(&i)) {
-            if o.row.watch.bodies_are_proof() || self.focused_elsewhere(i) {
+            (1.0 + t.tune.grudge_wrath * held) * self.dying_power(t.boss) * self.grief_power(t.boss) * self.built_power(t.boss)
+        } else if open.is_some_and(|o| o.bodies.contains(&i)) || t.stages.kept.bodies.contains(&i) {
+            if open.is_some_and(|o| o.row.watch.bodies_are_proof()) || self.focused_elsewhere(i) {
                 0.0
             } else if self.sweeping() {
                 t.tune.body_splash_mult
@@ -419,6 +436,11 @@ impl Battle {
                 hurts = if body.is_some() { tune.scale_burn } else { 0.0 };
                 0.0
             }
+            Watch::Among if body.is_some() && body == bare => 1.0,
+            Watch::Among => {
+                hurts = if order.aims(psyker) { self.bitten_back() } else { 0.0 };
+                0.0
+            }
             Watch::Breath => f64::from(landed && strikes && early),
             Watch::Marked => f64::from(guards && mark == Some(i)),
             Watch::Wavers => f64::from(guards && mark == Some(i) && !early),
@@ -444,6 +466,7 @@ impl Battle {
             | Watch::Homecoming
             | Watch::Chained
             | Watch::Wings
+            | Watch::Prey
             | Watch::Volley => 0.0,
         };
         let offends = match watch {
@@ -454,7 +477,7 @@ impl Battle {
             Watch::Echo => repeats,
             _ => false,
         };
-        let next = (watch == Watch::Bare && done > 0.0).then(|| self.another_bare()).flatten();
+        let next = (matches!(watch, Watch::Bare | Watch::Among) && done > 0.0).then(|| self.another_bare()).flatten();
         if let Some((o, _)) = self.opened_by(boss) {
             o.done += done;
             let first = o.last.insert(i, kind).is_none();
@@ -476,10 +499,13 @@ impl Battle {
         if hurts > 0.0 {
             res.effects.extend(self.trial_hit(i, hurts));
         }
+        if watch == Watch::Among && done > 0.0 {
+            res.effects.extend(self.found_out(boss));
+        }
     }
 
     /// Never the one that is bare now.
-    fn another_bare(&mut self) -> Option<usize> {
+    pub(super) fn another_bare(&mut self) -> Option<usize> {
         let o = self.opened()?;
         let from: Vec<usize> = o.bodies.iter().copied().filter(|b| Some(*b) != o.bare).collect();
         self.one_of(&from)
@@ -554,7 +580,7 @@ impl Battle {
 
     fn blows_wanted(&self, o: &Open, tune: &BossTrials, heroes: usize) -> f64 {
         match o.row.watch {
-            Watch::Bare => (heroes * tune.scale_blows_per_hero).max(tune.scale_blows_min) as f64,
+            Watch::Bare | Watch::Among => (heroes * tune.scale_blows_per_hero).max(tune.scale_blows_min) as f64,
             Watch::Breath => (heroes * tune.breath_blows_per_hero) as f64,
             _ => o.need,
         }
@@ -634,11 +660,11 @@ impl Battle {
                 };
                 f.max_hp = ((f64::from(f.max_hp) * share).round() as i32).max(1);
                 f.hp = f.max_hp;
-                self.summon(boss, b, &f)
+                self.gather(boss, b, &f)
             }
             _ => Vec::new(),
         };
-        let bare = if row.watch == Watch::Bare { self.one_of(&bodies) } else { None };
+        let bare = if matches!(row.watch, Watch::Bare | Watch::Among) { self.one_of(&bodies) } else { None };
         let heroes = able.len() as f64;
         let bodies_called = bodies.len();
         let window = match row.watch {
@@ -660,6 +686,8 @@ impl Battle {
             Watch::Hands => t_stages.hands_window_ticks,
             Watch::Chained => t_stages.chain_window_ticks,
             Watch::Wings => t_stages.wings_window_ticks,
+            Watch::Prey => t_stages.bite_first_ticks * 2,
+            Watch::Body if self.builds().is_some() => tune.window_ticks * bodies.len().max(able.len()) as u64 / able.len() as u64,
             _ => tune.window_ticks,
         };
         let window = if row.quick { (window as f64 * tune.quick_mult).round() as u64 } else { window };
@@ -687,6 +715,8 @@ impl Battle {
                 + match row.watch {
                     Watch::Breath => tune.breath_draw_ticks,
                     Watch::Wavers => t_stages.waver_after_ticks,
+                    Watch::Among => t_stages.eyes_move_ticks,
+                    Watch::Prey => t_stages.bite_first_ticks,
                     _ => tune.fold_ticks,
                 },
             mark,
@@ -717,6 +747,7 @@ impl Battle {
             last_knock: None,
             hands,
             tie,
+            hunt: gloam::Hunt::begin(now),
         };
         open.need = self.blows_wanted(&open, &tune, able.len());
 
@@ -807,7 +838,7 @@ impl Battle {
         })
     }
 
-    fn summon(&mut self, boss: usize, kind: trials::Bodies, template: &Fighter) -> Vec<usize> {
+    pub(super) fn summon(&mut self, boss: usize, kind: trials::Bodies, template: &Fighter) -> Vec<usize> {
         let boss_id = self.fighters[boss].combatant_id.clone();
         let group = self.next_group_id();
         let first = self.fighters.len();
@@ -850,6 +881,8 @@ impl Battle {
         self.move_the_finger(events);
         self.loose_the_thorns(events);
         self.open_the_wings(events);
+        self.slip_away();
+        self.lunge(events);
         self.grieve();
         self.rain_falls(events);
         self.hold_the_stage();
@@ -865,7 +898,7 @@ impl Battle {
         let gorged = row.watch == Watch::Feed && o.done > o.need;
         let none_left = row.watch.goes_home() && o.roads.iter().all(|r| !self.crawls(r.0));
         let spent = row.watch == Watch::Volley && o.hands.shots.is_empty();
-        let over = gorged || none_left || spent || self.tick_count >= o.ends_at;
+        let over = gorged || none_left || spent || o.hunt.over || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
@@ -880,7 +913,8 @@ impl Battle {
             }
             Watch::Marked | Watch::Wake | Watch::Brace => o.done >= o.need,
             // Capped at what the standing heroes could give.
-            Watch::Bare => o.done >= o.need.min(self.blows_wanted(o, &t.tune, up)),
+            Watch::Prey => o.hunt.over && !o.hunt.lost && o.hunt.missed == 0,
+            Watch::Bare | Watch::Among => o.done >= o.need.min(self.blows_wanted(o, &t.tune, up)),
             Watch::Breath => {
                 let able = self.able();
                 over && o.done >= o.need.min(self.blows_wanted(o, &t.tune, up))
@@ -915,7 +949,7 @@ impl Battle {
             || self.a_hand_is_lost(o)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
             || self.fighters[boss].fade.is_some()
-            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings)).is_some_and(|m| {
+            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Prey)).is_some_and(|m| {
                 let f = &self.fighters[m];
                 let helpless = match row.watch {
                     Watch::Marked | Watch::Brace | Watch::Wavers => !self.can_answer(m),
@@ -935,7 +969,9 @@ impl Battle {
             *o.offences.entry(i).or_default() += 1;
         }
         t.next_at = self.tick_count + t.tune.every_ticks;
-        let fallen = self.bodies_fall(&o.bodies);
+        let kept = self.kept();
+        let falls = if self.builds().is_none() { &o.bodies } else if answered { &kept } else { &Vec::new() };
+        let fallen = self.bodies_fall(falls);
         let as_ever = fights_as_he_always_did(&self.fighters[boss].boss_kind);
         let res = if answered && self.fighters[boss].alive {
             self.reset_gauge(boss);
@@ -1111,10 +1147,8 @@ impl Battle {
 
     /// Bodies die with the boss, or the fight would outlive it.
     pub(super) fn trial_boss_fell(&mut self, boss: usize) -> Vec<ResolvedEffect> {
-        let bodies = match self.opened_by(boss) {
-            Some((o, _)) => o.bodies.clone(),
-            None => return Vec::new(),
-        };
+        let mut bodies = self.opened_by(boss).map_or_else(Vec::new, |(o, _)| o.bodies.clone());
+        bodies.extend(self.trial.as_ref().filter(|t| t.boss == boss).iter().flat_map(|t| &t.stages.kept.bodies));
         self.bodies_fall(&bodies)
     }
 
@@ -1179,7 +1213,7 @@ impl Battle {
         if self.tick_count < t.cracked_until {
             on_boss.push(trials::OPEN_TOKEN.to_string());
         }
-        on_boss.extend(t.stages.worn(self.tick_count, f64::from(fighters[t.boss].hp) / f64::from(fighters[t.boss].max_hp.max(1))));
+        on_boss.extend(t.stages.worn(self.tick_count, f64::from(fighters[t.boss].hp) / f64::from(fighters[t.boss].max_hp.max(1)), self.built()));
         for hero in &t.stages.roses {
             wanted.entry(*hero).or_default().push(trials::ROSE_TOKEN.to_string());
         }
@@ -1194,6 +1228,7 @@ impl Battle {
                 Watch::Breath => !early,
                 Watch::Feed => o.done >= o.need,
                 Watch::Wings => o.tie.opened,
+                Watch::Prey => self.hangs(),
                 _ => false,
             };
             let need = o.need + o.tighter(&t.tune);
@@ -1228,7 +1263,11 @@ impl Battle {
                 Watch::Chained => Some((to_go(o.done, need).0, None)),
                 Watch::Wings if turned => Some(to_go(o.done, need)),
                 Watch::Wings => Some((to_go(o.done, need + f64::from(o.offended()) * t.stages.tune.heart_early_asks).0, None)),
-                Watch::Bare | Watch::Breath | Watch::Guards | Watch::Timing | Watch::Signals | Watch::Feed => {
+                Watch::Prey => {
+                    let left = self.bites_left(o) as f64;
+                    Some((left / (left + o.hunt.done() as f64).max(1.0), None))
+                }
+                Watch::Bare | Watch::Among | Watch::Breath | Watch::Guards | Watch::Timing | Watch::Signals | Watch::Feed => {
                     Some(to_go(o.done, need))
                 }
                 Watch::RefrainStrikes | Watch::Silence | Watch::Echo => None,
@@ -1255,6 +1294,8 @@ impl Battle {
                 Watch::Timing => (o.began_at, o.turns_at),
                 Watch::Breath | Watch::Wavers if early => (o.began_at, o.turns_at),
                 Watch::Volley => (o.hands.from, o.hands.at),
+                Watch::Prey if turned => (o.hunt.from, o.hunt.hangs_until),
+                Watch::Prey => (o.hunt.from, o.turns_at),
                 Watch::Wavers => (o.turns_at, o.ends_at),
                 Watch::Breath => (o.turns_at, o.ends_at),
                 Watch::Wings if turned => (o.turns_at, o.ends_at),
@@ -1294,6 +1335,7 @@ impl Battle {
                 | Watch::Hands
                 | Watch::Chained
                 | Watch::Wings
+                | Watch::Prey
                 | Watch::Volley => t.stance.iter().copied().collect(),
                 Watch::RefrainStrikes | Watch::Feed => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
                 _ => Vec::new(),
@@ -1488,7 +1530,7 @@ pub(super) mod tests {
         assert_eq!(token(&battle, "boss", "trial:").as_deref(), Some("plates"));
     }
 
-    fn cut(battle: &mut Battle, id: &str, pod: &str) -> Vec<Event> {
+    pub(crate) fn cut(battle: &mut Battle, id: &str, pod: &str) -> Vec<Event> {
         order(battle, id, BattleActionKind::Attack, None, Some(pod))
     }
 
@@ -1933,13 +1975,13 @@ pub(super) mod tests {
     #[test]
     fn a_summoned_body_dies_with_its_boss_and_the_fight_ends() {
         let b = balance();
-        let mut battle = facing("gloamhound", party(2), &b);
+        let mut battle = facing("termina", party(2), &b);
         let i = at(&battle, "boss");
         battle.fighters[i].hp = 4000;
         battle.tick();
-        assert_eq!(battle.fighters.len(), 5, "two shades");
+        assert_eq!(battle.fighters.len(), 4, "a Cogwright");
         let (caller, arrived) = battle.take_trial_arrivals().expect("the server is told");
-        assert_eq!((caller.as_str(), arrived.len()), ("boss", 2));
+        assert_eq!((caller.as_str(), arrived.len()), ("boss", 1));
         assert!(battle.take_trial_arrivals().is_none());
 
         battle.fighters[i].hp = 1;
@@ -1963,7 +2005,6 @@ pub(super) mod tests {
         let b = balance();
         let mut battle = facing("gloamhound", party(1), &b);
         let i = at(&battle, "boss");
-        battle.fighters[i].hp = 4000;
         battle.tick();
         assert!(battle.trial_damage_mult(i) < 1.0);
         for n in 0..2 {

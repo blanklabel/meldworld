@@ -48,7 +48,7 @@ boss_tiers = [
 ]
 
 # Each boss's size against an overworld gatekeeper of its level, wherever it is drawn (AD-8).
-boss_hp_percent = { gloamhound = 15, rustfang = 24, choirmother = 18, pyrewarden = 22, briarlord_returned = 21, sepulcher = 21, hollowbishop = 22, ironmaw = 16, weepingcolossus = 31, miredrowned = 20 }
+boss_hp_percent = { gloamhound = 18, rustfang = 24, choirmother = 18, pyrewarden = 22, briarlord_returned = 21, sepulcher = 21, hollowbishop = 22, ironmaw = 16, weepingcolossus = 31, miredrowned = 20 }
 
 [legend]
 # a pack to a spot; the number is how many stand and fight

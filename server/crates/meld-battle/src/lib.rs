@@ -30,6 +30,10 @@ mod forms;
 mod room;
 mod sorrow;
 mod storm;
+mod kept;
+mod gloam;
+#[cfg(test)]
+mod gloam_tests;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -5715,6 +5719,7 @@ impl Battle {
         if let Ok(turn) = self.begin_trial(actor_i, events) {
             return turn;
         }
+        self.call_another(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }

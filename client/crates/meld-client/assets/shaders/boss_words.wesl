@@ -41,6 +41,8 @@ const KIND_GATHER: f32 = 20.0;
 const KIND_CHASE:  f32 = 21.0;
 const KIND_CHAIN:  f32 = 22.0;
 const KIND_WINGS:  f32 = 23.0;
+const KIND_EYES:   f32 = 30.0;
+const KIND_PREY:   f32 = 31.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -66,6 +68,7 @@ const PART_RING:   f32 = 20.0;
 const PART_HELD:   f32 = 21.0;
 const PART_LINK:   f32 = 22.0;
 const PART_FEATHER: f32 = 23.0;
+const PART_EYE:    f32 = 30.0;
 
 // Over 1.0, or the tonemapper files the letters down to grey.
 const SHOUT: f32 = 1.9;
@@ -284,6 +287,16 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(s.rgb, vec3<f32>(2.2, 1.75, 1.0), v * v * 0.7);
         s.rgb = mix(s.rgb, vec3<f32>(0.40, 0.42, 0.48), w);
         s.rim = vec3<f32>(0.10, 0.05, 0.02);
+    } else if (kind == KIND_EYES) {
+        s.rgb = vec3<f32>(0.92, 0.88, 1.0) * (1.0 + slope * 0.4);
+        s.rgb = mix(s.rgb, vec3<f32>(0.055, 0.035, 0.115), v * smoothstep(0.02, 0.05, d));
+        s.rgb = mix(s.rgb, vec3<f32>(0.05, 0.02, 0.10), w);
+        s.rim = mix(vec3<f32>(0.10, 0.03, 0.22), vec3<f32>(0.34, 0.18, 0.78), v);
+    } else if (kind == KIND_PREY) {
+        s.rgb = vec3<f32>(0.90, 0.86, 0.80) * (1.0 + slope * 0.4);
+        s.rgb = mix(s.rgb, vec3<f32>(2.5, 1.65, 0.62) * (0.9 + 0.2 * grain), v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.035, 0.022, 0.06), w);
+        s.rim = mix(vec3<f32>(0.10, 0.05, 0.03), vec3<f32>(0.09, 0.06, 0.16), w);
     } else if (kind == KIND_CRAWL || kind == KIND_GATHER) {
         let wet = smoothstep(0.30, 0.42, in.at.y) * (1.0 - smoothstep(0.42, 0.56, in.at.y));
         s.rgb = vec3<f32>(0.98, 1.02, 0.96) * (0.94 + 0.10 * grain) + vec3<f32>(0.55) * wet;
@@ -587,6 +600,16 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         rgb = mix(rgb, vec3<f32>(0.035, 0.025, 0.03), edge_);
         rgb += vec3<f32>(2.3, 1.45, 0.45) * (edge_ * 0.30 + crack * 0.7) * in.tag.z;
         return solid(rgb, smoothstep(0.0, w * 1.5, e) * alpha);
+    }
+    if (part == PART_EYE) {
+        // tag: y = how far open, z = which side of the face.
+        let q = vec2<f32>(c.x * 2.0, c.y * 2.0 - c.x * in.tag.z * 0.75);
+        let lid = in.tag.y * 0.62 * max(1.0 - q.x * q.x, 0.0);
+        let e = lid - abs(q.y);
+        let slit = 1.0 - smoothstep(0.05, 0.13, abs(q.x) + abs(q.y) * 0.10);
+        let hot = 1.0 - smoothstep(0.0, 0.75, length(q));
+        let rgb = mix(in.color.rgb * (0.65 + 0.75 * hot), vec3<f32>(0.01, 0.005, 0.015), slit);
+        return solid(rgb, smoothstep(0.0, 0.09, e) * alpha);
     }
     if (part == PART_HELD) {
         let art = textureSampleLevel(body, body_sampler, in.at, 0.0);
