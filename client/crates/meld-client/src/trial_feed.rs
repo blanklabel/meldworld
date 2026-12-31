@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PARTED_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, DRIVEN_STATUS, PARTED_STATUS, PULLED_TOKEN, ROSE_UP_STATUS, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -23,6 +23,9 @@ pub(crate) enum Said {
     Moved,
     /// Its wings have fallen open: the words turn to say so.
     Parted,
+    /// Beaten back into the ground, or up under somebody.
+    Driven,
+    RoseUp,
 }
 
 pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
@@ -33,6 +36,8 @@ pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
         "trial_over" => Some(Said::Over),
         MOVED_STATUS => Some(Said::Moved),
         PARTED_STATUS => Some(Said::Parted),
+        DRIVEN_STATUS => Some(Said::Driven),
+        ROSE_UP_STATUS => Some(Said::RoseUp),
         _ => None,
     })
 }
@@ -86,6 +91,16 @@ impl TrialFeed {
                 Said::Moved => {
                     if let Some(now) = &mut self.now {
                         now.moves += 1;
+                    }
+                }
+                Said::Driven => {
+                    if let Some(now) = &mut self.now {
+                        now.driven += 1;
+                    }
+                }
+                Said::RoseUp => {
+                    if let Some(now) = &mut self.now {
+                        now.rose += 1;
                     }
                 }
                 // The boss wears it (`HOLD_TOKEN`).
@@ -390,6 +405,23 @@ mod tests {
     }
 
     #[test]
+    fn a_boss_under_the_ground_is_followed_from_grave_to_grave() {
+        let mut battle = fight("sepulcher", &["trial:burrows", "trial_left:100", "trial_clock:2/2"]);
+        battle.combatants.push(body("s", "Headstone", false, &[SUMMONED_TOKEN]));
+        let mut feed = TrialFeed::default();
+        assert!(feed.read(&battle, &[Said::Opened]));
+        assert_eq!(feed.now.as_ref().map(|n| (n.row, n.holding)), Some((2, false)));
+        wear(&mut battle, &["trial:burrows", "trial_left:100", HOLD_TOKEN, "trial_clock:5/5"]);
+        battle.combatants[2].statuses.push(BARE_TOKEN.into());
+        battle.combatants[0].statuses.push(MARK_TOKEN.into());
+        assert!(!feed.read(&battle, &[]));
+        let now = feed.now.clone().unwrap();
+        assert_eq!((now.holding, now.bare.as_deref(), now.marked.as_deref()), (true, Some("s"), Some("h")));
+        assert!(!feed.read(&battle, &[Said::Driven]) && !feed.read(&battle, &[Said::RoseUp]));
+        assert_eq!(feed.now.map(|n| (n.driven, n.rose, n.phase)), Some((1, 1, Phase::Open)));
+    }
+
+    #[test]
     fn the_rehearsal_sends_each_blow_where_it_counts() {
         let order = |b: &BattleData, h: &str, right| rehearsed(b, h, right).map(|o| (o.kind, o.target));
         let strike = |id: &str| Some((QueuedKind::Attack, Some(id.to_string())));
@@ -418,7 +450,7 @@ mod tests {
     /// Or it is drawn twice, once as a bubble.
     #[test]
     fn everything_the_words_say_is_known_to_be_theirs() {
-        for status in ["trial_opened", "trial_answered", "trial_missed", "trial_over", MOVED_STATUS, PARTED_STATUS] {
+        for status in ["trial_opened", "trial_answered", "trial_missed", "trial_over", MOVED_STATUS, PARTED_STATUS, DRIVEN_STATUS, ROSE_UP_STATUS] {
             let said = [HitEffect {
                 target: "b".into(),
                 kind: "status".into(),

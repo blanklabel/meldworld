@@ -1,5 +1,5 @@
 //! A boss whose fight has stages, changing its look (DG-197, DG-207). The art is
-//! `client/scripts/make_briarlord_looks.py`'s and `make_colossus_looks.py`'s.
+//! `client/scripts/make_*_looks.py`'s.
 
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -47,6 +47,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
     match look {
         Some("bone") => [Cue::StoneCrack, Cue::StoneShatter],
         Some("rain") => [Cue::Bubbles, Cue::Wave],
+        Some("wisp") => [Cue::CryptGrind, Cue::GraveMoan],
+        Some("clay") => [Cue::StoneSettle, Cue::StoneCrack],
         Some("bright") => [Cue::StoneCrack, Cue::CrackWide],
         _ => [Cue::PlatesLock, Cue::PlatesClang],
     }

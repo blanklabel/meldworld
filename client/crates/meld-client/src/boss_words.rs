@@ -15,6 +15,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use meld_proto::bosses::BRIAR_RETURNED;
 use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, PARTED_LINE};
 
+mod burial;
 mod little;
 mod major;
 mod sorrow;
@@ -55,6 +56,9 @@ pub(crate) struct WordsInput {
     pub(crate) guarded: Vec<String>,
     /// The breath is in, and held; or the wings are open.
     pub(crate) holding: bool,
+    /// How often it has been driven back into the ground, and how often it came up under somebody.
+    pub(crate) driven: u32,
+    pub(crate) rose: u32,
     /// Blows needed (plates to draw). 0 = unknown.
     pub(crate) goal: u32,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
@@ -95,6 +99,8 @@ pub(crate) enum Kind {
     Chase,
     Chain,
     Wings,
+    Haunt,
+    Burrow,
 }
 
 impl Kind {
@@ -132,6 +138,7 @@ enum Part {
     Held,
     Link,
     Feather,
+    Soil,
 }
 
 pub(crate) struct Row {
@@ -261,6 +268,30 @@ pub(crate) const ROWS: &[Row] = &[
         turns: None,
         bed: None,
         hit: Some(Cue::StoneCrack),
+        answered: Cue::StoneShatter,
+        missed: Cue::GraveMoan,
+    },
+    Row {
+        boss: "sepulcher",
+        row: 1,
+        kind: Kind::Haunt,
+        hold: 1.3,
+        opens: Cue::CryptGrind,
+        turns: Some(Cue::GraveMoan),
+        bed: None,
+        hit: Some(Cue::StoneCrack),
+        answered: Cue::StoneShatter,
+        missed: Cue::GraveMoan,
+    },
+    Row {
+        boss: "sepulcher",
+        row: 2,
+        kind: Kind::Burrow,
+        hold: 1.2,
+        opens: Cue::CryptGrind,
+        turns: Some(Cue::StoneSettle),
+        bed: None,
+        hit: None,
         answered: Cue::StoneShatter,
         missed: Cue::GraveMoan,
     },
@@ -639,6 +670,14 @@ struct Piece {
 }
 
 impl Show {
+    fn crowded(&self, stage: &Stage) -> bool {
+        match self.row.kind {
+            // Its stones move the camera back and it goes below the floor, so where it stands says nothing.
+            Kind::Grave | Kind::Haunt | Kind::Burrow => self.others > 0,
+            _ => stage.surrounded(),
+        }
+    }
+
     fn new(row: &'static Row, input: &WordsInput, you: &str, others: usize) -> Show {
         let say = if others > 0 && row.kind == Kind::Jaw { JAWS_AMONG } else { row.trial().tell };
         Show {
@@ -672,6 +711,7 @@ impl Show {
     fn chunks(&self) -> usize {
         let n = match self.row.kind {
             Kind::Crawl | Kind::Gather if !self.input.bodies.is_empty() => self.input.bodies.len(),
+            Kind::Haunt => 2,
             _ if self.input.goal == 0 => 5,
             _ => self.input.goal as usize,
         };
@@ -710,6 +750,17 @@ impl Show {
                         self.was = self.input.marked.clone();
                         self.line = Line::new(PARTED_LINE);
                         play(Cue::StoneShatter);
+                    } else if now.phase == Phase::Open && self.row.kind == Kind::Burrow {
+                        if now.driven > self.input.driven {
+                            self.blow = 1.0;
+                            play(Cue::StoneShatter);
+                        } else if now.rose > self.input.rose {
+                            self.blow = 1.0;
+                            play(Cue::StoneCrack);
+                        } else if now.holding && !self.input.holding {
+                            self.was = now.bare.clone();
+                            play(Cue::CryptGrind);
+                        }
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding {
                         play(Cue::Hush);
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
@@ -1067,7 +1118,7 @@ impl Scene<'_> {
 
     fn chunk(&self, i: usize) -> usize {
         match self.show.row.kind {
-            k if k.is_his() => (1..self.show.chunks()).filter(|&j| self.show.line.cut(j, self.show.chunks()) <= i).count(),
+            k if k.is_his() || k == Kind::Haunt => (1..self.show.chunks()).filter(|&j| self.show.line.cut(j, self.show.chunks()) <= i).count(),
             _ => i * self.show.chunks() / self.n(),
         }
     }
@@ -1124,10 +1175,10 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
     let low = stage.top + 70.0 * s;
     let cap = mix(open, perch, act);
     // The hound's doubles need air between the line and the shades.
-    let under = stage.surrounded() && !show.row.kind.is_his();
+    let under = show.crowded(stage) && !show.row.kind.is_his();
     let rest = if under { 0.80 } else {
         match show.row.kind {
-            Kind::Shade => 0.502,
+            Kind::Shade | Kind::Haunt => 0.502,
             Kind::Crawl => 0.39,
             _ => 0.464,
         }
@@ -1166,6 +1217,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Chase => major::chase(&scene, page),
         Kind::Chain => sorrow::chain(&scene, page),
         Kind::Wings => sorrow::wings(&scene, page),
+        Kind::Haunt => burial::haunt(&scene, page),
+        Kind::Burrow => burial::burrow(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -1179,7 +1232,7 @@ fn last_words(c: &Scene, page: &mut Page) {
     let cap = (30.0 * c.s).min(stage.size.x * 0.56 / line.width);
     let rest = match c.show.row.kind {
         k if k.is_his() => 0.39,
-        _ if stage.surrounded() => 0.78,
+        _ if c.show.crowded(stage) => 0.78,
         _ => 0.462,
     };
     let at = Vec2::new(stage.size.x * 0.5, stage.size.y * rest).max(Vec2::new(0.0, stage.top + 50.0 * c.s));
@@ -3087,7 +3140,7 @@ mod tests {
         use Part::*;
         let parts = [
             None, Halo, Face, Plain, Ghost, Flame, Body, Strip, Cover, Dark, Pool, Bubble, Plate, Tooth, Scale, Spark, Tear, Thorn, Note,
-            Glow, Ring, Held, Link, Feather,
+            Glow, Ring, Held, Link, Feather, Soil,
         ];
         for part in parts {
             let name = format!("PART_{part:?}").to_uppercase();

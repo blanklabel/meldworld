@@ -30,6 +30,8 @@ const KIND_GATHER: i32 = 20;
 const KIND_CHASE: i32 = 21;
 const KIND_CHAIN: i32 = 22;
 const KIND_WINGS: i32 = 23;
+const KIND_HAUNT: i32 = 24;
+const KIND_BURROW: i32 = 25;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;

@@ -1935,10 +1935,11 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let of_three = |c: &Combatant| h.garden && kind_of(c) == Some("triplet");
     let low = foes.iter().filter(|c| of_three(c)).all(|c| f64::from(c.hp) < 0.35 * f64::from(c.max_hp));
     let levels = |c: &Combatant| of_three(c) && !low;
+    let ghost = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with(trials::GHOST_TOKEN));
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
     let (Some(worst), Some(weakest)) = (
         up.iter().min_by(|a, b| share(a).total_cmp(&share(b))),
-        foes.iter().filter(|c| c.hp > 0).min_by_key(|c| (fading(c), h.sooner(c), if levels(c) { -c.hp } else { c.hp })),
+        foes.iter().filter(|c| c.hp > 0 && !ghost(c)).min_by_key(|c| (fading(c), h.sooner(c), if levels(c) { -c.hp } else { c.hp })),
     ) else {
         return guard;
     };

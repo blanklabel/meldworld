@@ -334,6 +334,22 @@ pub struct BossStages {
     pub wings_open_ticks: u64,
     pub lone_wings_open_ticks: u64,
     pub wings_blows_per_hero: f64,
+    pub dead_per_step: f64,
+    pub graves_most: usize,
+    pub grave_hp_mult: f64,
+    pub grave_splash_mult: f64,
+    pub ghost_atk_share: f64,
+    pub haunted_window_ticks: u64,
+    pub graves_least: usize,
+    pub rises: usize,
+    pub rise_quiet_ticks: u64,
+    pub rise_quicker_ticks: u64,
+    pub rise_stirs_ticks: u64,
+    pub lone_rise_stirs_ticks: u64,
+    pub rise_blows_per_hero: f64,
+    pub rise_hit: f64,
+    pub rise_hit_guarded: f64,
+    pub rise_driven: f64,
 }
 
 /// Every hit is a share of the hero's max HP.
