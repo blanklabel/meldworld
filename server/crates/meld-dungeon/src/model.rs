@@ -101,6 +101,14 @@ pub struct Grid {
     /// decides how long a fight lasts; it belongs to the depth and leaves bosses alone.
     #[serde(default)]
     pub health_percent: Option<u32>,
+    /// Attack and health, as a percentage of the floor's own, of a pack that joins a fight
+    /// already going (DG-57): being surrounded has to be survivable where one hero is alone.
+    #[serde(default)]
+    pub joiners_percent: Option<u32>,
+    /// Slimes stop splitting and fungus stops growing with this many creatures standing, where
+    /// that is fewer than usual.
+    #[serde(default)]
+    pub crowd: Option<usize>,
     /// The supplies this floor hands out (DG-118): one of each in every chest on it, and one
     /// from a fight, in place of the crafting materials either would leave (DG-124). Absent,
     /// only the ordinary rolls.
@@ -433,6 +441,8 @@ pub enum ObjectKind {
     Seat,
     /// Active once every [`ObjectKind::Seat`] on its floor has the dish it is painted with.
     Seating,
+    /// A hole the rabbit of a chase stops at, one to a lap (DG-200).
+    Burrow,
 }
 
 impl ObjectKind {
@@ -749,6 +759,10 @@ pub struct DungeonDef {
     /// [`crate::draw::join_aside`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aside: Option<String>,
+    /// The delve whose one floor some runs have in place of one of this one's: see
+    /// [`crate::draw::detour`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detour: Option<String>,
     /// The first grid of the floors joined on below, once they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beyond: Option<usize>,

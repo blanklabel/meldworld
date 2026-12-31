@@ -576,7 +576,7 @@ pub(crate) fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         // launch. Their idle is drawn SOUTH-ONLY (they are met head-on, in an arena,
         // and never seen from behind), hence the `false`. The four who fight are posed into the
         // other two by `client/scripts/make_boss_attacks.py`.
-        "termina" | "nestiph" | "slake" | "ometus" => &[("idle", 8, false), ("attack", 8, false), ("cast", 8, false)],
+        "termina" | "nestiph" | "slake" | "ometus" | "hindmost" => &[("idle", 8, false), ("attack", 8, false), ("cast", 8, false)],
         "velvetmaw" | "cogwright" | "vatmother" | "allfather" => &[("idle", 8, false)],
         "allfather_giant" | "allfather_beast" | "allfather_heads" => {
             &[("idle", 8, false), ("attack", 8, false), ("change", 8, false)]
@@ -752,6 +752,8 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("myconid_mage", 8),
     ("myconid_minion", 8),
     ("myconid_warrior", 6),
+    ("not_a_rabbit", 8),
+    ("odd_rabbit", 8),
     ("rail_hound", 8),
     ("rail_hound_brass", 8),
     ("rail_hound_pack_leader", 8),
@@ -780,6 +782,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("sporeling_pack_leader", 8),
     ("sporeling_sprout", 8),
     ("taken", 8),
+    ("tall_rabbit", 8),
     ("thorn_paramour", 8),
     ("thorn_paramour_pack_leader", 8),
     ("thorn_paramour_rosebound", 8),
@@ -803,6 +806,7 @@ pub(crate) const CREATURE_CHARS: &[(&str, usize)] = &[
     ("verdant_ooze_healer", 8),
     ("verdant_ooze_pack_leader", 8),
     ("waiter", 8),
+    ("white_rabbit", 8),
     ("winder", 8),
 ];
 
@@ -912,7 +916,7 @@ pub(crate) fn seen_as<'a>(statuses: &'a [String], or: &'a str) -> &'a str {
     statuses.iter().find_map(|s| s.strip_prefix(meld_proto::statuses::SEEN_TOKEN)).unwrap_or(or)
 }
 
-/// Looks only a pack's small ones have.
+/// Looks only a pack's small ones have. In a dungeon, any body of a pack but the first.
 const YOUNG: &[&str] = &[
     "baby", "pup", "cub", "hatchling", "shardling", "mote", "thrall", "minion", "cinderling", "wisp", "sprout",
 ];
@@ -924,7 +928,8 @@ const GUIDE: &str = "slimeling";
 ///
 /// A species is every set that starts with its name, and none of them need be named exactly after
 /// it (`myconid_mage`, `myconid_warrior`). A leader has art of its own. The rest are dealt out by
-/// `id`, so a pack is not one animal stamped five times; a young one is only ever a minion. No id
+/// `id`, so a pack is not one animal stamped five times; a young one is only ever a minion, or one
+/// of a dungeon pack ([`dealt`]). No id
 /// means the species itself, for a menu. Anything is better than nothing: a leader with no art of
 /// its own takes an ordinary look.
 pub(crate) fn creature_art_key(kind: &str, rank: Rank, id: Option<&str>, installed: &[&str]) -> Option<String> {
@@ -939,7 +944,10 @@ pub(crate) fn creature_art_key(kind: &str, rank: Rank, id: Option<&str>, install
     let ends = |k: &str, with: &str| ending(k).is_some_and(|e| e == with || e.ends_with(&format!("_{with}")));
     let (leaders, ordinary): (Vec<&str>, Vec<&str>) =
         mine.iter().copied().filter(|k| !ends(k, "boss")).partition(|k| ends(k, "pack_leader"));
-    let grown: Vec<&str> = ordinary.iter().copied().filter(|k| !YOUNG.iter().any(|y| ends(k, y))).collect();
+    let (young, grown): (Vec<&str>, Vec<&str>) = ordinary.iter().copied().partition(|k| is_young(kind, k));
+    if let Some((pack, body)) = id.and_then(place_in_a_pack).filter(|_| rank != Rank::Leader && !grown.is_empty()) {
+        return Some(dealt(pack, body, grown, young).to_string());
+    }
     let pools = match rank {
         Rank::Leader => [&leaders, &grown, &ordinary, &mine],
         Rank::Alone => [&grown, &ordinary, &leaders, &mine],
@@ -951,6 +959,38 @@ pub(crate) fn creature_art_key(kind: &str, rank: Rank, id: Option<&str>, install
         None => pool.iter().find(|k| **k == kind).unwrap_or(&pool[0]),
     };
     Some(pick.to_string())
+}
+
+fn is_young(kind: &str, look: &str) -> bool {
+    let ending = look.strip_prefix(kind).and_then(|r| r.strip_prefix('_'));
+    ending.is_some_and(|e| YOUNG.iter().any(|y| e == *y || e.ends_with(&format!("_{y}"))))
+}
+
+/// Which pack of a dungeon floor `id` is in, and which of its bodies it is.
+fn place_in_a_pack(id: &str) -> Option<(&str, usize)> {
+    let (pack, body) = id.strip_prefix("dspawn-")?.rsplit_once('-')?;
+    Some((pack, body.parse().ok()?))
+}
+
+/// The look of one body of a dungeon pack. The first is always grown, and nobody looks like
+/// another until every look the kind has is on the floor.
+fn dealt<'a>(pack: &str, body: usize, mut grown: Vec<&'a str>, mut young: Vec<&'a str>) -> &'a str {
+    let by_roll = |a: &&str, b: &&str| individual_roll(pack, a).total_cmp(&individual_roll(pack, b));
+    grown.sort_by(by_roll);
+    let mut deck = vec![grown.remove(0)];
+    young.append(&mut grown);
+    young.sort_by(by_roll);
+    deck.append(&mut young);
+    // One further along each time round: a pack of two kinds takes every other place.
+    deck[(body + body / deck.len()) % deck.len()]
+}
+
+/// How `id` stands among its own when it is drawn. A young one in a dungeon pack is a small one,
+/// though it fights like the rest.
+pub(crate) fn drawn_as<'a>(kind: &str, standing: Option<&'a str>, id: &str) -> Option<&'a str> {
+    let installed: Vec<&str> = CREATURE_CHARS.iter().map(|(k, _)| *k).collect();
+    let look = creature_art_key(kind, Rank::on_the_map(standing), Some(id), &installed);
+    if look.is_some_and(|l| is_young(kind, &l)) { Some("minion") } else { standing }
 }
 
 /// More creature sets than this and the ones nobody is wearing are let go: each is about 11 MB.
@@ -3662,6 +3702,9 @@ pub(crate) struct DungeonSceneRes {
     pub(crate) theme: String,
     /// What kind of place a delve's floor is built as (DG-76). Empty if the server did not say.
     pub(crate) look: String,
+    /// How far the Rabbit Run has turned: its rabbit's escapes, taken up once the party is out of
+    /// the fight (`mood::turn_the_warren`).
+    pub(crate) turned: u32,
     pub(crate) floor: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -3687,6 +3730,9 @@ pub(crate) struct DungeonSceneRes {
 impl DungeonSceneRes {
     /// What to draw it as: a look, or the biome that stands for its first.
     pub(crate) fn built_as(&self) -> &str {
+        if self.look == meld_proto::looks::TURNS[0] {
+            return meld_proto::looks::turned(self.turned);
+        }
         if self.look.is_empty() { &self.theme } else { &self.look }
     }
 
@@ -5308,6 +5354,42 @@ mod creature_sprite_tests {
             assert_eq!(look(BOAR), look(&shuffled));
         }
         assert_eq!(creature_art_key("thornback_boar", Rank::Alone, None, BOAR).as_deref(), Some("thornback_boar"));
+    }
+
+    /// Asked for from play: a pack of three was often the same animal twice over.
+    #[test]
+    fn a_dungeon_pack_wears_every_look_before_two_are_alike() {
+        let installed: Vec<&str> = CREATURE_CHARS.iter().map(|(k, _)| *k).collect();
+        let kinds: Vec<&str> = installed.iter().filter_map(|k| k.strip_suffix("_pack_leader")).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for kind in kinds.into_iter().map(|k| if k == "myconid_brute" { "myconid" } else { k }) {
+            let all = looks(kind, Rank::Minion, &installed).len();
+            for pack in 0..60 {
+                let look = |body: usize| {
+                    creature_art_key(kind, Rank::Alone, Some(&format!("dspawn-s{pack}-{body}")), &installed).unwrap()
+                };
+                let worn: std::collections::BTreeSet<String> = (0..all).map(look).collect();
+                assert_eq!(worn.len(), all, "{kind} in pack {pack}: {worn:?}");
+                assert!(!is_young(kind, &look(0)), "a young one leads: {}", look(0));
+                assert!(all < 2 || look(1) != look(3) || all > 2, "every other place of pack {pack} is one {kind}");
+                seen.extend(worn);
+            }
+            let leader = creature_art_key(kind, Rank::Leader, Some("dspawn-s1-0"), &installed).unwrap();
+            assert!(leader.ends_with("_pack_leader"), "{leader}");
+        }
+        for young in installed.iter().filter(|k| YOUNG.iter().any(|y| k.ends_with(&format!("_{y}")))) {
+            assert!(seen.contains(*young), "no dungeon ever shows a {young}");
+        }
+    }
+
+    #[test]
+    fn a_young_one_in_a_dungeon_pack_is_drawn_small_and_nobody_else_is() {
+        let ids = || (0..40).flat_map(|p| (0..3).map(move |i| format!("dspawn-s{p}-{i}")));
+        let small = |kind| ids().filter(|id| drawn_as(kind, None, id) == Some("minion")).count();
+        assert!(small("sporeling") > 20 && small("glacier_maw") > 20);
+        assert_eq!(small("thornback_boar"), 0, "it has no young");
+        assert_eq!(drawn_as("sporeling", Some("elite"), "dspawn-s1-0"), Some("elite"));
+        assert_eq!(drawn_as("sporeling", None, "mob-3"), None);
     }
 
     #[test]

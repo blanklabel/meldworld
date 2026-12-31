@@ -94,6 +94,8 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
                 g.levels = def.grids[at].levels;
                 g.attack_percent = def.grids[at].attack_percent;
                 g.health_percent = def.grids[at].health_percent;
+                g.joiners_percent = def.grids[at].joiners_percent;
+                g.crowd = def.grids[at].crowd;
                 g.traps = share_of_traps(def, at, from);
                 g.xp_percent = def.grids[at].xp_percent.map(|pct| {
                     let (want, have) = (floor_bodies(def, at), floor_bodies(def, from));
@@ -211,6 +213,50 @@ pub fn join(mut upper: DungeonDef, lower: &DungeonDef) -> DungeonDef {
         g.cells[y * w + x].object = Some(id.clone());
         upper.placements.push(Placement { id: id.clone(), floor, x, y, dir: Some(dir) });
     }
+    upper
+}
+
+/// `upper` with `guest`'s one floor in place of one of its own: one level, with no boss and
+/// nothing hung beside it (DG-200). The depth keeps its levels and how hard it hits, and pays
+/// `guest`'s share of what it did; the guest brings everything that stands on it, and its ways in and out are the floor's stairs.
+pub fn detour(mut upper: DungeonDef, guest: &DungeonDef, seed: u64) -> DungeonDef {
+    let mut rng = seed ^ 0x0DD_4A2E_5EED_0DD4;
+    let (Some(door), Some(out)) = (guest.entrances.first(), guest.exits.first()) else { return upper };
+    let stairs = |f: usize| -> Vec<Placement> {
+        upper.placements.iter().filter(|p| p.floor == f && matches!(upper.objects.get(&p.id), Some(ObjectKind::Stair))).cloned().collect()
+    };
+    let host = |f: usize| upper.grids.iter().any(|g| g.aside_of == Some(f));
+    let end = upper.beyond.unwrap_or(upper.grids.len());
+    let mut fits: Vec<usize> = (0..end)
+        .filter(|&f| !upper.grids[f].shop && upper.grids[f].aside_of.is_none() && upper.floor_span(f) == (f..=f) && !host(f))
+        .filter(|&f| upper.bosses_on(f).next().is_none() && !upper.entrances.iter().chain(&upper.exits).any(|p| p.floor == f))
+        .filter(|&f| matches!(stairs(f)[..], [_, _]))
+        .collect();
+    shuffle(&mut fits, &mut rng);
+    let Some(&at) = fits.first() else { return upper };
+    let ends = stairs(at);
+
+    let name = |id: &str| format!("detour-{id}");
+    let mut g = guest.grids[0].clone();
+    g.biome = Some(guest.floor_biome(0).to_string());
+    g.cells.iter_mut().filter_map(|c| c.object.as_mut()).for_each(|id| *id = name(id));
+    let was = &upper.grids[at];
+    let pays = guest.grids[0].xp_percent.unwrap_or(100) * was.xp_percent.unwrap_or(100) / 100;
+    (g.levels, g.xp_percent, g.attack_percent, g.health_percent) = (was.levels, Some(pays), was.attack_percent, was.health_percent);
+    (g.joiners_percent, g.crowd) = (was.joiners_percent, was.crowd);
+    let gone: HashSet<String> =
+        upper.placements.iter().filter(|p| p.floor == at && !ends.contains(p)).map(|p| p.id.clone()).collect();
+    upper.objects.retain(|id, _| !gone.contains(id));
+    upper.placements.retain(|p| p.floor != at);
+    upper.objects.extend(guest.objects.iter().map(|(id, k)| (name(id), k.renamed(&name))));
+    upper.placements.extend(guest.placements.iter().map(|p| Placement { id: name(&p.id), floor: at, ..p.clone() }));
+    for s in ends {
+        let to = if s.dir == Some(StairDir::Up) { door } else { out };
+        let w = g.width;
+        g.cells[to.y * w + to.x].object = Some(s.id.clone());
+        upper.placements.push(Placement { x: to.x, y: to.y, ..s });
+    }
+    upper.grids[at] = g;
     upper
 }
 

@@ -208,6 +208,11 @@ pub fn heavy_windup(kind: &str) -> Option<MonsterAbility> {
         "velvet_lure" => ("velvet_grasp", "Velvet Grasp!", Jaws, vec![bite(1.8, Mind), knock(0.4)]),
         "thorn_paramour" => ("last_embrace", "Last Embrace!", Jaws, vec![bite(1.8, Pierce), feed(0.15)]),
         "gilded_hound" => ("golden_maul", "Golden Maul!", Jaws, vec![bite(1.8, Slash), steal(StealTargetKind::Chits, SingleEnemy)]),
+        "briarling" => ("briar_whip", "Briar Whip!", Jaws, vec![bite(1.8, Slash), atb(0.2, MonsterGroup)]),
+        "white_rabbit" => ("big_hop", "Big Hop!", Eye, vec![bite(1.8, Blunt), atb(0.4, SelfCast)]),
+        "odd_rabbit" => ("thump", "Thump!", Plates, vec![bite(1.8, Blunt), knock(0.3)]),
+        "tall_rabbit" => ("it_reaches", "It Reaches!", Jaws, vec![bite(1.8, Slash), knock(0.4)]),
+        "not_a_rabbit" => ("too_many_teeth", "Too Many Teeth!", Jaws, vec![bite(1.8, Pierce), feed(0.15)]),
         _ => return None,
     };
     // The Taken is there for its spores, so it breathes them out all the time.
@@ -248,6 +253,16 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
                 vec![atb(0.25, MonsterGroup)]),
             tells(Plates, ability("mycotoxin", "Mycotoxin!", 2, 180, 15, 25, None,
                 vec![status("poison", 80, AllEnemies)])),
+        ],
+        "briarling" => vec![
+            ability("thorn_dart", "Thorn Dart!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Pierce, SingleEnemy)]),
+            ability("reed_tune", "Reed Tune!", 2, 140, 0, 10, None,
+                vec![atb(0.25, MonsterGroup)]),
+            ability("root_hold", "Root Hold!", 2, 110, 0, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Attack, 0.6, Pierce, SingleEnemy), status("bind", 50, SingleEnemy)]),
+            tells(Plates, ability("thorn_round", "Thorn Round!", 2, 180, 20, 24, None,
+                vec![dmg(Attack, 0.7, Pierce, AllEnemies)])),
         ],
         // ---------------------------------------------------------- desert --
         "dune_wyrm" => vec![
@@ -647,6 +662,54 @@ fn authored_abilities(kind: &str) -> Vec<MonsterAbility> {
             only_as(Form::Heads, tells(Eye, ability("every_mouth", "EVERY MOUTH AT ONCE!", 1, 300, 26, 20, None,
                 vec![dmg(Magic, 1.5, Ethereal, AllEnemies)]))),
         ],
+        "white_rabbit" => vec![
+            ability("back_feet", "Back Feet!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.1, Blunt, SingleEnemy)]),
+            ability("off_like_a_shot", "Off Like A Shot!", 2, 160, 0, 1, None,
+                vec![status("hasted", 60, SelfCast)]),
+        ],
+        "odd_rabbit" => vec![
+            ability("nip", "Nip!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.15, Pierce, SingleEnemy)]),
+            tells(Jaws, ability("it_smiles", "It Smiles!", 2, 150, 10, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 0.6, Mind, SingleEnemy), status("distracted", 60, SingleEnemy)])),
+        ],
+        "tall_rabbit" => vec![
+            ability("long_arm", "Long Arm!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.15, Slash, SingleEnemy)]),
+            tells(Plates, ability("it_bends_the_wrong_way", "It Bends The Wrong Way!", 2, 140, 14, 8, None,
+                vec![dmg(Attack, 0.7, Slash, AllEnemies)])),
+            ability("it_stands_up", "It Stands Up!", 2, 170, 0, 14, None,
+                vec![atb(-0.25, SingleEnemy), dmg(Attack, 0.8, Blunt, SingleEnemy)]),
+        ],
+        "not_a_rabbit" => vec![
+            ability("wet_mouth", "Wet Mouth!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.2, Pierce, SingleEnemy)]),
+            tells(Plates, ability("it_hums_along", "It Hums Along!", 2, 150, 14, 8, None,
+                vec![dmg(Magic, 0.75, Mind, AllEnemies)])),
+            ability("it_knows_your_name", "It Knows Your Name!", 2, 180, 10, AFFLICTION_MIN_LEVEL, None,
+                vec![dmg(Magic, 0.7, Ethereal, SingleEnemy), status("dread", 60, SingleEnemy)]),
+        ],
+        "hindmost" => vec![
+            ability("hind_leg", "Hind Leg!", 3, 40, 0, 1, None,
+                vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
+            tells(Jaws, ability("it_sings_your_part", "It Sings Your Part!", 2, 180, 12, 14, None,
+                vec![dmg(Magic, 0.75, Mind, SingleEnemy), status("confused", 60, SingleEnemy)])),
+            tells(Eye, ability("it_was_never_running", "IT WAS NEVER RUNNING!", 2, 210, 18, 14, None,
+                vec![dmg(Magic, 0.65, Ethereal, AllEnemies), atb(-0.15, AllEnemies)])),
+            // The rarest, so interrupted it makes everybody the hare.
+            tells(Plates, ability("take_the_last", "IT TAKES THE LAST!", 1, 300, 26, 20, None,
+                vec![dmg(Attack, 1.0, Shadow, SingleEnemy), status("dread", 60, AllEnemies)])),
+            ability("all_its_ears", "All Its Ears!", 2, 200, 0, 8, Some(Injured),
+                vec![dmg(Attack, 1.0, Slash, SingleEnemy), status("bind", 60, SingleEnemy)]),
+            tells(Plates, ability("every_rabbit_there_was", "EVERY RABBIT THERE EVER WAS!", 2, 330, 32, 45, None,
+                vec![dmg(Attack, 1.05, Blunt, AllEnemies)])),
+            tells(Swell, ability("the_bottom_of_the_hole", "THE BOTTOM OF THE HOLE!", 3, 400, 30, 12, Some(Extremis),
+                vec![dmg(Magic, 1.2, Shadow, AllEnemies)])),
+            // Appended, so what it rebukes with stays the same.
+            tells(Swell, ability("it_holds_its_breath", "It Holds Its Breath!", 2, 240, 20, 14, None,
+                vec![dmg(Magic, 0.65, Shadow, AllEnemies)])),
+        ],
         "ometus" => vec![
             ability("broken_ring", "Broken Ring!", 3, 40, 0, 1, None,
                 vec![dmg(Attack, 1.15, Blunt, SingleEnemy)]),
@@ -694,7 +757,7 @@ pub fn boss_faction(boss_kind: &str) -> Option<&'static str> {
         "ironmaw" | "rustfang" | "gloamhound" | "weepingcolossus" | "pyrewarden" | "termina" => {
             "construct"
         }
-        "slake" | "ometus" => "fiend",
+        "slake" | "ometus" | "hindmost" => "fiend",
         "allfather" => "slime",
         // The leviathan is neither built nor buried — it is dragon-blooded.
         "ashenleviathan" => meld_proto::factions::DRACONIC,
@@ -723,6 +786,7 @@ pub const ALL_BOSSES: &[&str] = &[
     "nestiph",
     "slake",
     "ometus",
+    "hindmost",
     "allfather",
 ];
 
@@ -819,12 +883,12 @@ pub fn creature_body(kind: &str) -> Body {
         "magma_golem" | "ironmaw" | "rustfang" | "termina" | "signalman" | "boiler" => Body::Plated,
         // An ooze has nothing solid to swing at; that IS its defence.
         "sand_shade" | "ember_wisp" | "gloamhound" | "verdant_ooze" | "bog_ooze"
-        | "slimeling" | "shepherd" | "grey_echo" => {
+        | "slimeling" | "shepherd" | "grey_echo" | "not_a_rabbit" => {
             Body::Amorphous
         }
-        "sporeling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
+        "sporeling" | "briarling" | "myconid" | "forest_bloom_stalker" | "bog_stinger" | "frog_tribesman"
         | "choirmother" | "hollowbishop" | "miredrowned" | "sepulcher" | "briarlord" | "nestiph"
-        | "slake" | "allfather" | "triplet" | "taken" | "sower" => {
+        | "slake" | "allfather" | "triplet" | "taken" | "sower" | "tall_rabbit" | "hindmost" => {
             Body::Soft
         }
         _ => Body::Hide,
@@ -839,6 +903,7 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "forest_bloom_stalker" => vec![(Fire, 2.0), (Water, 0.5), (Earth, 0.5)],
         "thornback_boar" => vec![(Mind, 1.5)],
         "sporeling" => vec![(Fire, 2.0), (Poison, 0.0)],
+        "briarling" => vec![(Fire, 2.0), (Mind, 0.5), (Earth, 0.5)],
         "dune_wyrm" => vec![(Water, 2.0), (Earth, 0.5), (Fire, 0.75)],
         "sand_shade" => vec![(Celestial, 2.0), (Shadow, -0.5)],
         "dune_colossus" => vec![(Water, 1.5), (Lightning, 1.5)],
@@ -890,6 +955,11 @@ fn creature_elemental_modifiers(kind: &str) -> Vec<(DamageType, f64)> {
         "chair" => vec![(Fire, 1.5), (Poison, 0.0), (Mind, 0.0)],
         "guest" => vec![(Poison, 1.5), (Ice, 1.25)],
         "boiler" => vec![(Water, 1.75), (Ice, 1.5), (Fire, 0.25), (Poison, 0.0)],
+        "white_rabbit" => vec![(Lightning, 1.5), (Wind, 1.25)],
+        "odd_rabbit" => vec![(Lightning, 1.5), (Mind, 0.5)],
+        "tall_rabbit" => vec![(Fire, 1.5), (Mind, 0.5)],
+        "not_a_rabbit" => vec![(Celestial, 1.5), (Fire, 1.5), (Mind, 0.25), (Shadow, 0.5)],
+        "hindmost" => vec![(Celestial, 1.5), (Fire, 1.25), (Mind, 0.25), (Shadow, -0.25)],
         "ometus" => vec![(Celestial, 1.5), (Lightning, 1.25), (Mind, 0.25), (Ethereal, 0.5), (Shadow, -0.25)],
         _ => vec![],
     }
@@ -941,7 +1011,7 @@ pub fn creature_target_profile(
     // 1. The kind's own nature.
     let innate = match kind {
         // Ambushers and skirmishers slip past the front line by trade.
-        "sand_shade" | "gloamhound" | "forest_bloom_stalker" => TargetProfile::Backline,
+        "sand_shade" | "gloamhound" | "forest_bloom_stalker" | "hindmost" => TargetProfile::Backline,
         // Pack animals converge on one mark.
         "thornback_boar" | "rustfang" | "ironmaw" | "termina" => TargetProfile::GangUp,
         // Things that read minds go for the mind that matters.
@@ -998,7 +1068,8 @@ pub fn creature_basic_attack_type(kind: &str) -> DamageType {
         // It engulfs rather than bites: acid, not a point.
         "verdant_ooze" | "bog_ooze" | "slimeling" | "shepherd" => Poison,
         "learner" => Mind,
-        "grey_echo" | "undone" => Shadow,
+        "grey_echo" | "undone" | "hindmost" => Shadow,
+        "white_rabbit" => Blunt,
         "late_one" => Blunt,
         "signalman" | "winder" | "boiler" | "triplet" | "sower" | "waiter" | "chair" | "guest" => Blunt,
         "taken" => Slash,
@@ -1249,6 +1320,7 @@ mod tests {
         for kind in ALL_BOSSES {
             let met = match *kind {
                 "briarlord" => 5,
+                "hindmost" => 30,
                 "gloamhound" => 9,
                 "rustfang" => 20,
                 "choirmother" | "pyrewarden" => 30,

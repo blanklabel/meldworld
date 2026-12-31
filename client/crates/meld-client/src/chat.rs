@@ -284,6 +284,8 @@ pub(crate) fn take_the_keyboard(
     time: Res<Time>,
 ) {
     let may_open = is_place_for_it(screen.get()) && !house.is_writing();
+    // A phone lets go of Return in the frame it is pressed, so `down` has forgotten it by the end.
+    let was_open = chat.open;
     for ev in pressed.read() {
         if !ev.state.is_pressed() {
             if chat.down.contains(&ev.key_code) {
@@ -336,7 +338,7 @@ pub(crate) fn take_the_keyboard(
     if unfocused.read().next().is_some() && !chat.down.is_empty() {
         chat.down.clear();
     }
-    if chat.open {
+    if chat.open || was_open {
         keys.reset_all();
     } else {
         for k in &chat.down {
@@ -549,6 +551,7 @@ fn draw(
         });
         p.spawn(Node { width: Val::Percent(100.0), ..chips() }).with_children(|r| {
             r.spawn((
+                crate::phone_keys::TypingNow,
                 Node {
                     flex_grow: 1.0,
                     flex_basis: Val::Px(0.0),
@@ -711,6 +714,23 @@ mod tests {
         key(&mut app, KeyCode::Enter, Key::Enter, false, false);
         key(&mut app, KeyCode::Enter, Key::Enter, true, false);
         assert!(app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter));
+    }
+
+    #[test]
+    fn a_phones_return_which_is_up_again_at_once_does_not_reach_the_game_either() {
+        let mut app = typing();
+        app.world_mut().resource_mut::<Chat>().set_open(true);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Enter,
+            logical_key: Key::Enter,
+            state: bevy::input::ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        key(&mut app, KeyCode::Enter, Key::Enter, false, false);
+        assert!(!app.world().resource::<Chat>().open);
+        assert!(!app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter));
     }
 
     #[test]

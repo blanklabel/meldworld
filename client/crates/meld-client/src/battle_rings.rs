@@ -284,7 +284,43 @@ pub(crate) struct CombatantRing {
     /// moves the target, so the meter carries straight on from wherever it had got to rather
     /// than restarting — which is the whole reason the roll is a state and not an animation.
     pub(crate) shown: f32,
+    /// The max HP the ring is drawn out of. A slime's halves have less than the slime had, and
+    /// theirs comes down to it once the blow that split it has been counted off.
+    pub(crate) out_of: f32,
+    /// Not yet drawn. The whole cast is stood up again when somebody joins, and a ring goes on
+    /// from where the one before it had got to.
+    pub(crate) fresh: bool,
     pub(crate) fading: bool,
+}
+
+/// What a ring was showing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Was {
+    shown: f32,
+    ghost: f32,
+    hold: f32,
+    last: f32,
+    out_of: f32,
+}
+
+/// How much quicker than an ordinary blow a split is counted off, so it is over about when the
+/// halves have moved apart, and the seconds they take then to settle at their own size.
+const PARTING_RATE: f32 = 3.0;
+const SETTLE_SECS: f32 = 0.6;
+
+/// `(shown, out_of)` a moment on for a half of a slime with `hp` of `max`: its health counts down
+/// out of what the whole slime had, and then that comes down to its own.
+pub(crate) fn come_apart(shown: f32, out_of: f32, hp: f32, max: f32, dt: f32) -> (f32, f32) {
+    let shown = roll_toward(shown, hp / out_of, dt * PARTING_RATE);
+    if (shown - hp / out_of).abs() > 0.004 {
+        return (shown, out_of);
+    }
+    let out_of = (out_of - out_of.max(1.0) * dt / SETTLE_SECS).max(max);
+    (hp / out_of, out_of)
+}
+
+fn split_off<'a>(statuses: &'a [String], token: &str) -> Option<&'a str> {
+    statuses.iter().find_map(|s| s.strip_prefix(token))
 }
 
 /// The ring's RIM colour for a combatant: the same side reading the turn-order bar uses, so a
@@ -327,8 +363,8 @@ fn level_of(c: &CombatantView) -> (f32, bool) {
 /// stroke read, so the number and the bar can never disagree about how far through a roll they
 /// are — and a body still standing never reads 0 mid-roll, since the last point is exactly the
 /// one the player is watching.
-pub(crate) fn shown_hp(shown: f32, c: &CombatantView) -> i32 {
-    let v = (shown * c.max_hp as f32).round() as i32;
+pub(crate) fn shown_hp(shown: f32, out_of: f32, c: &CombatantView) -> i32 {
+    let v = (shown * out_of).round() as i32;
     if c.hp > 0 { v.max(1) } else { v.max(0) }
 }
 
@@ -432,9 +468,13 @@ pub(crate) fn spawn_ring(
             hold: 0.0,
             flow: 0.0,
             shown: fill,
+            out_of: body.max_hp.max(1) as f32,
+            fresh: true,
             fading,
             wave: RingWave::default(),
         },
+        // `drive_rings` shows it, once it has what the ring before it was showing.
+        Visibility::Hidden,
         Mesh3d(mesh),
         MeshMaterial3d(mat),
         // ⚠️ **NO ROTATION.** A torus is already generated in the XZ plane, so the -90° turn the
@@ -548,7 +588,9 @@ pub(crate) fn drive_rings(
     // same event as the turn arriving on it, so the slosh is triggered from the turn rather
     // than plumbed across from the wheel — one fact, read where it already is.
     mut last_active: Local<Option<String>>,
+    mut were: Local<std::collections::HashMap<String, Was>>,
 ) {
+    were.retain(|id, _| battle.view(id).is_some());
     let t = time.elapsed_secs();
     let dt = time.delta_secs();
     let shoved = (battle.active != *last_active).then(|| battle.active.clone()).flatten();
@@ -574,7 +616,20 @@ pub(crate) fn drive_rings(
         // Below zero the ring turns over: what it measures is the fall still ahead, and what it
         // fills with is the fall so far.
         let left_ms = crate::fading_ms(&c.statuses);
-        let target = back.unwrap_or(level_of(c).0);
+        let max = c.max_hp.max(1) as f32;
+        let halved = split_off(&c.statuses, meld_proto::statuses::HALVED_TOKEN).is_some();
+        if std::mem::take(&mut ring.fresh) && !ring.fading && left_ms.is_none() {
+            let of = split_off(&c.statuses, meld_proto::statuses::OFF_TOKEN).filter(|_| halved);
+            if let Some(was) = were.get(&ring.id).or_else(|| were.get(of?)).copied() {
+                (ring.shown, ring.ghost, ring.hold, ring.last) = (was.shown, was.ghost, was.hold, was.last);
+                ring.out_of = was.out_of;
+            }
+        }
+        let parting = halved && left_ms.is_none() && ring.out_of > max;
+        if !parting {
+            ring.out_of = max;
+        }
+        let target = if parting { c.hp.max(0) as f32 / ring.out_of } else { back.unwrap_or(level_of(c).0) };
         let begins = left_ms.is_some() && !ring.fading;
         if ring.fading != left_ms.is_some() {
             ring.fading = left_ms.is_some();
@@ -596,6 +651,12 @@ pub(crate) fn drive_rings(
         // that have to be kept in step.
         ring.shown = match left_ms {
             Some(ms) => drain_toward(ring.shown, target, ms, dt),
+            None if parting => {
+                let (shown, out_of) = come_apart(ring.shown, ring.out_of, c.hp.max(0) as f32, max, dt);
+                ring.out_of = out_of;
+                ring.last = c.hp.max(0) as f32 / out_of;
+                shown
+            }
             None => roll_toward(ring.shown, target, dt),
         };
         let fill = ring.shown;
@@ -635,6 +696,12 @@ pub(crate) fn drive_rings(
         let (ghost, hold) = chase_ghost(ring.ghost, fill, ring.hold, dt);
         ring.ghost = ghost;
         ring.hold = hold;
+        if ring.fading {
+            were.remove(&ring.id);
+        } else {
+            let was = Was { shown: ring.shown, ghost, hold, last: ring.last, out_of: ring.out_of };
+            were.insert(ring.id.clone(), was);
+        }
         let (level, bed) = if ring.fading { (1.0 - fill, 0.0) } else { (fill, ghost) };
         let active = battle.active.as_deref() == Some(ring.id.as_str());
         let Some(mut mat) = rings.get_mut(&ring.mat) else { continue };
@@ -1147,13 +1214,32 @@ mod tests {
     }
 
     /// The digits read the SHOWN level, and a body still standing never shows zero mid-roll.
+    /// A slime of 45 brought to 20: 45/45 counts down to 20/45, and only then to 20/20.
+    #[test]
+    fn a_slimes_health_counts_down_as_it_comes_apart() {
+        let (mut shown, mut out_of) = (1.0, 45.0);
+        let (mut secs, mut lowest) = (0.0, 1.0_f32);
+        let mut hp = 45.0;
+        while out_of > 20.0 {
+            let was = (hp, out_of);
+            (shown, out_of) = come_apart(shown, out_of, 20.0, 20.0, 1.0 / 60.0);
+            hp = shown * out_of;
+            assert!(hp <= was.0 + 0.01 && out_of <= was.1, "neither number ever goes up");
+            lowest = lowest.min(shown);
+            secs += 1.0 / 60.0;
+            assert!(secs < 2.5, "it is still counting after {secs}s");
+        }
+        assert!((lowest - 20.0 / 45.0).abs() < 0.01, "the blow is counted off first: {lowest}");
+        assert!((shown, out_of) == (1.0, 20.0) && secs > 0.6, "{shown} of {out_of} in {secs}s");
+    }
+
     #[test]
     fn the_number_is_whatever_the_bar_is_showing() {
         let c = cv("a", true, 40, 100);
-        assert_eq!(shown_hp(0.4, &c), 40);
-        assert_eq!(shown_hp(1.0, &c), 100);
-        assert_eq!(shown_hp(0.001, &c), 1, "a standing body read as dead mid-roll");
-        assert_eq!(shown_hp(0.0, &cv("a", true, 0, 100)), 0, "a fallen body must reach zero");
+        assert_eq!(shown_hp(0.4, 100.0, &c), 40);
+        assert_eq!(shown_hp(1.0, 100.0, &c), 100);
+        assert_eq!(shown_hp(0.001, 100.0, &c), 1, "a standing body read as dead mid-roll");
+        assert_eq!(shown_hp(0.0, 100.0, &cv("a", true, 0, 100)), 0, "a fallen body must reach zero");
     }
 
 

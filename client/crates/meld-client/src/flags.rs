@@ -1,17 +1,10 @@
-//! Launch-time flags: the server URL plus the `MELD_*` dev/QA toggles.
+//! Launch-time flags: the `MELD_*` dev/QA toggles. `MELD_SERVER` is read in `server.rs`.
 //!
 //! Every flag used to be written TWICE — an env reader for the native build and a
 //! `?query=` reader for the browser — which is what made this file 336 lines for ~25
 //! booleans. The wasm client is gone, so there is one reader per flag and env is the
 //! only channel. A new flag is one function; if it ever needs a second channel again,
 //! give it one deliberately rather than by cfg-duplicating the whole file.
-
-/// Where the API + realtime socket live: `MELD_SERVER`, defaulting to localhost. The
-/// `embedded-server` build overwrites it in `main` before this is read, so a
-/// self-contained binary points at its own in-process server.
-pub(crate) fn server_base() -> String {
-    std::env::var("MELD_SERVER").unwrap_or_else(|_| "http://127.0.0.1:8080".to_string())
-}
 
 /// Autopilot self-drives the loop (connect → walk → attack) for demos and
 /// headless screenshots (`MELD_AUTOPLAY`). Real players use the keyboard as normal.
@@ -344,6 +337,17 @@ pub(crate) fn battle_opening_flag() -> Option<String> {
     std::env::var("MELD_OPENING").ok().filter(|s| !s.is_empty())
 }
 
+/// `MELD_SHATTER=ambush|surprise|rolled[@<seconds>]`: the battle mockup breaks like glass over and
+/// over, or is held at one moment of it.
+pub(crate) fn shatter_flag() -> Option<(String, Option<f32>)> {
+    static ASKED: std::sync::OnceLock<Option<(String, Option<f32>)>> = std::sync::OnceLock::new();
+    let read = || {
+        let v = std::env::var("MELD_SHATTER").ok().filter(|v| !v.is_empty() && battle_mockup_flag())?;
+        Some(v.split_once('@').map_or((v.clone(), None), |(opening, at)| (opening.to_string(), at.parse().ok())))
+    };
+    ASKED.get_or_init(read).clone()
+}
+
 /// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>][@<seconds>]`: loop a boss's
 /// words in the battle mockup. `2` is its second move, `+giant` its shape; `@` holds one moment. A `meld-words` file in
 /// `MELD_SHOT_CHANNEL` overrides it live.
@@ -367,6 +371,11 @@ pub(crate) fn ability_flag() -> Option<String> {
         .or_else(|| std::env::var("MELD_ABILITY").ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// DEV/QA `MELD_SPLIT=1`: the battle mockup's foe is a slime that comes apart over and over.
+pub(crate) fn split_flag() -> bool {
+    std::env::var_os("MELD_SPLIT").is_some()
 }
 
 /// DEV/QA `MELD_DEATH=<kind or boss>[,<another>][!][@<seconds>]`, or `all`: the battle mockup's foes

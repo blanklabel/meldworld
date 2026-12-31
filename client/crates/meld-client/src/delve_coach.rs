@@ -236,6 +236,17 @@ impl DelveCoach {
         Self { learned: Lesson::ALL.into_iter().collect(), ..default() }
     }
 
+    /// Whether the card that is up can be put away. A salve has to be drunk.
+    fn can_close(&self) -> bool {
+        self.line.is_some() && self.showing.is_some_and(|l| l != Lesson::Heal)
+    }
+
+    fn close(&mut self) {
+        if let Some(l) = self.showing.filter(|_| self.can_close()) {
+            self.learn(l);
+        }
+    }
+
     /// The lesson to show now, `dt` seconds after the last look.
     fn next(&mut self, sight: &Sight, dt: f32) -> Option<Lesson> {
         if let Some(l) = self.showing.filter(|l| l.read_only() && sight.applies(*l)) {
@@ -403,6 +414,7 @@ impl Sight {
 /// What a floor's goal asks for, in a sentence.
 fn what_it_wants(g: &FloorGoal) -> String {
     match g {
+        FloorGoal { chase: Some(_), .. } => "Here it is a rabbit: run it down.".into(),
         FloorGoal { boss_beaten: Some(false), .. } => "Here it is a boss: find it and beat it.".into(),
         FloorGoal { reach_level: Some(level), .. } => format!("Here it is a level: get one hero to level {level}."),
         FloorGoal { packs_left: Some(_), .. } => "Here it is to beat every pack on the floor.".into(),
@@ -465,6 +477,23 @@ fn look_around(world: &Overworld, me: &OwEntity, sight: &mut Sight) {
 
 #[derive(Component)]
 pub(crate) struct CoachRoot;
+
+#[derive(Component)]
+pub(crate) struct GotItBtn;
+
+/// Tansy's card goes when the player says so, unless something with the keys is over it.
+pub(crate) fn close_the_lesson(
+    keys: Res<ButtonInput<KeyCode>>,
+    pressed: Query<(), (With<GotItBtn>, Added<Pressed>)>,
+    overlay: Res<Overlay>,
+    dungeon: Res<world_render::DungeonSceneRes>,
+    mut coach: ResMut<DelveCoach>,
+) {
+    let free = overlay.kind.is_none() && dungeon.shop.is_none();
+    if coach.can_close() && (!pressed.is_empty() || free && keys.just_pressed(KeyCode::Enter)) {
+        coach.close();
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn coach_the_delve(
@@ -578,6 +607,12 @@ pub(crate) fn say_the_lesson(
                 if coach.showing == Some(Lesson::Gear) {
                     gear_kinds(p, wa.as_deref());
                 }
+                if coach.can_close() {
+                    p.spawn(Node { justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|row| {
+                        let says = glass::text("Got it [Enter]", 14.0, glass::TITLE);
+                        row.spawn((Button, GotItBtn, glass::chip(true))).with_child(says);
+                    });
+                }
             });
         });
 }
@@ -690,7 +725,7 @@ fn slot_level(slot: &str) -> Option<i32> {
 }
 
 /// What the run left the account with, then what to do about it.
-fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usize) -> (Vec<String>, Vec<String>) {
+fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, party: usize, gear: usize) -> (Vec<String>, Vec<String>) {
     use meld_proto::unlocks::{unlock, UnlockKind};
     let home = lesson != Lesson::Defeat;
     let owned = &unlocks.owned;
@@ -713,7 +748,9 @@ fn what_next(lesson: Lesson, before: &[String], unlocks: &UnlocksRes, gear: usiz
     let mut next = Vec::new();
     let heroes = owned.iter().filter(is_class).count();
     let yard = town_key("The Drill Yard");
-    if unlocks.party_slots > 1 && heroes > 1 {
+    if unlocks.party_slots > 1 && party >= unlocks.party_slots as usize {
+        next.push(format!("Go to the Drill Yard [{yard}] to choose who comes with you."));
+    } else if unlocks.party_slots > 1 && heroes > 1 {
         next.push(format!("Go to the Drill Yard [{yard}] and add another hero to your party."));
     } else if unlocks.party_slots > 1 {
         next.push("You have room for a second hero. Beat the Briarlord on floor 2 to earn the Hunter.".into());
@@ -765,6 +802,7 @@ pub(crate) fn what_next_card(
     mut commands: Commands,
     end: Res<EndInfo>,
     unlocks: Res<UnlocksRes>,
+    session: Res<Session>,
     coach: Res<DelveCoach>,
     wa: Option<Res<world_render::WorldAssets>>,
     slot_q: Query<(Entity, Has<Children>), With<WhatNextSlot>>,
@@ -778,7 +816,7 @@ pub(crate) fn what_next_card(
         commands.entity(slot).despawn_related::<Children>();
         return;
     }
-    let (earned, next) = what_next(lesson, before, &unlocks, end.gear);
+    let (earned, next) = what_next(lesson, before, &unlocks, session.party.len(), end.gear);
     let all: Vec<String> = earned.iter().chain(&next).cloned().collect();
     if drawn && *shown == all {
         return;
@@ -1020,6 +1058,18 @@ mod tests {
     }
 
     #[test]
+    fn every_card_can_be_put_away_but_the_one_that_wants_a_salve_drunk() {
+        for lesson in Lesson::ALL {
+            let mut coach = DelveCoach { showing: Some(lesson), line: Some("...".into()), ..default() };
+            coach.close();
+            assert_eq!(coach.knows(lesson), lesson != Lesson::Heal, "{lesson:?}");
+        }
+        let mut unsaid = DelveCoach { showing: Some(Lesson::Chest), ..default() };
+        unsaid.close();
+        assert!(!unsaid.knows(Lesson::Chest), "one nobody can see is not read");
+    }
+
+    #[test]
     fn the_first_blue_or_red_piece_has_the_kinds_explained() {
         let mut coach = DelveCoach::recalling(&["walk".into()]);
         assert_eq!(coach.next(&Sight { special_gear: true, ..default() }, 0.1), Some(Lesson::Gear));
@@ -1079,7 +1129,7 @@ mod tests {
         };
         let before = vec!["class_explorer".to_string()];
         let say = |lesson, unlocks: &UnlocksRes, gear| {
-            let (earned, next) = what_next(lesson, &before, unlocks, gear);
+            let (earned, next) = what_next(lesson, &before, unlocks, 1, gear);
             (earned.join(" "), next.join(" "))
         };
 
@@ -1096,7 +1146,9 @@ mod tests {
         let done = own(&["class_explorer", "class_hunter", "class_resonant", "party_slot_2", "delve_underfold"]);
         let (earned, next) = say(Lesson::LastStand, &done, 2);
         assert!(earned.contains("the Resonant") && earned.contains("storage chest"), "{earned}");
-        assert!(next.contains("Drill Yard") && next.contains("[G]") && next.contains("Underfold [8]"), "{next}");
+        assert!(next.contains("add another hero") && next.contains("[G]") && next.contains("Underfold [8]"), "{next}");
+        let (_, next) = what_next(Lesson::LastStand, &before, &done, 2, 0);
+        assert!(!next.concat().contains("another hero"), "there is no room for one: {next:?}");
     }
 
     #[test]

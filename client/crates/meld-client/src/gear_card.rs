@@ -285,7 +285,10 @@ pub(crate) fn card(
     let of = class.or(Some(g.class_key.as_str())).and_then(eq::class_from_key);
     let centre = || (Node { justify_content: JustifyContent::Center, flex_shrink: 0.0, ..default() },);
     col.spawn(centre()).with_children(|p| {
-        p.spawn(glass::niche(84.0, true)).with_children(|n| spawn_icon(n, wa, &kind, 64.0));
+        p.spawn(glass::niche(84.0, true)).with_children(|n| {
+            spawn_icon(n, wa, &kind, 64.0);
+            crate::shine::glint(n, &g.name);
+        });
     });
     col.spawn((glass::text(name, 18.0, rarity_color(&g.name)), TextLayout::justify(Justify::Center)));
     let against = match beside {
@@ -357,7 +360,10 @@ pub(crate) fn shelf(
             row.insert(CurrentRow);
         }
         row.with_children(|b| {
-            spawn_icon(b, wa, &kind, 40.0);
+            b.spawn(Node { flex_shrink: 0.0, ..default() }).with_children(|n| {
+                spawn_icon(n, wa, &kind, 40.0);
+                crate::shine::glint(n, &g.name);
+            });
             b.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|t| {
                 t.spawn(glass::text(name, 14.0, if blocked.is_some() { glass::DIM } else { rarity_color(&g.name) }));
                 let (words, tint) = match blocked {

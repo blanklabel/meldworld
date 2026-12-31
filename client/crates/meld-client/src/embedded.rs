@@ -10,12 +10,10 @@
 
 use std::sync::mpsc;
 
-/// Boot the in-process server and point this client at it. Spawns a background
-/// thread that owns a Tokio runtime and serves forever; blocks only until the
-/// server has bound its (OS-chosen, ephemeral) port, then sets `MELD_SERVER` so
-/// the normal `server_base()` path picks it up. Called once, before the Bevy app
-/// reads the base URL.
-pub fn boot() {
+/// Boot the in-process server and say where it is. Spawns a background thread that owns a
+/// Tokio runtime and serves forever; blocks only until the server has bound its (OS-chosen,
+/// ephemeral) port. Called once, before the Bevy app starts.
+pub fn boot() -> String {
     // Tell the server to use the dependency-free in-memory store and an ephemeral
     // localhost port (0 → the OS picks a free one, reported back below). Set here,
     // in the parent, so `Config::from_env` on the server thread sees them.
@@ -53,7 +51,7 @@ pub fn boot() {
     let addr = rx.recv().expect("embedded server failed to start");
     let base = format!("http://{addr}");
     eprintln!("▶ MELDWORLD running self-contained at {base} (in-memory, ephemeral)");
-    std::env::set_var("MELD_SERVER", base);
+    base
 }
 
 /// Be the player's agent's tools instead of the game (`AX-8`), so the one file somebody

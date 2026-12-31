@@ -234,13 +234,13 @@ fn biome_gate_array(balance: &Balance) -> [f32; BIOMES.len()] {
 
 /// Creature content ids that spawn in a biome. Structural (content-extensible);
 /// stats for each key live in `balance.toml` under `[creature.<key>]`.
-/// Every ordinary creature kind the world can place, biome order. Derived from
-/// [`creatures_for_biome`] rather than listed again, so a rule about creatures is held
+/// Every ordinary creature kind there is, biome order. Derived from
+/// [`creatures_in_dungeons`] rather than listed again, so a rule about creatures is held
 /// against all of them and a new kind cannot be quietly left out of one.
 pub fn all_creature_kinds() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for biome in BIOMES {
-        for k in creatures_for_biome(biome) {
+        for k in creatures_in_dungeons(biome) {
             if !out.contains(k) {
                 out.push(k);
             }
@@ -278,6 +278,18 @@ pub fn creatures_for_biome(biome: &str) -> &'static [&'static str] {
     }
 }
 
+/// Who lives on a dungeon floor of `biome`: the biome's own, and whoever never comes out. The
+/// briar court (`factions::FAE`) keeps to its barrows, so a briarling is met on forest floors
+/// and nowhere in the open (DG-194).
+pub fn creatures_in_dungeons(biome: &str) -> &'static [&'static str] {
+    match biome {
+        "field" | "forest" => {
+            &["forest_bloom_stalker", "thornback_boar", "sporeling", "verdant_ooze", "briarling"]
+        }
+        other => creatures_for_biome(other),
+    }
+}
+
 /// How many units a node of this content kind holds, from its **material class**
 /// (`[harvest]`): a reagent patch is several quick gathers, an ore vein is a longer
 /// dig. Keying the rhythm on the class rather than the node id is what makes the two
@@ -296,12 +308,12 @@ fn node_stock(balance: &Balance, kind: &str) -> i32 {
 ///
 /// The inverse of [`creatures_for_biome`], so anything that has to tell a player where a
 /// species lives reads the same table the generator places it from rather than a second
-/// list that can quietly disagree.
+/// list that can quietly disagree. Dungeon floors count.
 pub fn biomes_of_creature(kind: &str) -> Vec<&'static str> {
     BIOMES
         .iter()
         .copied()
-        .filter(|b| creatures_for_biome(b).contains(&kind))
+        .filter(|b| creatures_in_dungeons(b).contains(&kind))
         .collect()
 }
 
@@ -1097,6 +1109,15 @@ fn gear_catalog_name(class_key: &str, slot: &str, tier: i32, floor_tier: i32) ->
     format!("{} {}", POWER_ADJECTIVES[idx], class_slot_noun(class_key, slot))
 }
 
+/// A piece's name with how rare it is said first ("Legendary Frostforged Greatblade"), which is
+/// where the client reads it from. A common piece says nothing.
+fn say_rarity(rarity: &str, name: String) -> String {
+    match rarity.chars().next() {
+        Some(first) if rarity != "common" => format!("{}{} {name}", first.to_uppercase(), &rarity[first.len_utf8()..]),
+        _ => name,
+    }
+}
+
 /// P(a felled encounter drops gear) at `distance`, before any reward spike (GR-8).
 ///
 /// Never zero and never a step (DG-103): it climbs through `gear_hub_mult`,
@@ -1526,14 +1547,7 @@ fn roll_loot(
             }
         };
         // A unique keeps its own name — no rarity prefix, no suffix.
-        let name = if unique_def.is_some() || rarity == "common" {
-            base_name
-        } else {
-            // Title-case the rarity for the name ("Legendary Frostforged Greatblade").
-            let mut c = rarity.chars();
-            let cap = c.next().unwrap().to_uppercase().collect::<String>() + c.as_str();
-            format!("{cap} {base_name}")
-        };
+        let name = if unique_def.is_some() { base_name } else { say_rarity(rarity, base_name) };
         // Epic+/signature pieces carry an elemental ward themed to the biome
         // they dropped in (spec §5 gear damage_modifiers) — a quarter-resist
         // to the local element, aggregated (and clamped) server-side at battle
@@ -1855,7 +1869,7 @@ pub fn rolled_gear(
         None => base,
     };
     GearDrop {
-        name,
+        name: say_rarity(rarity, name),
         rarity: rarity.to_string(),
         slot: slot.to_string(),
         class_key: class_key.to_string(),
@@ -2235,15 +2249,20 @@ pub fn stand_together(group: &mut [MonsterSpawn]) {
 /// The slime that goes home, and what the All-Father is made of (DG-87). In no biome's roster.
 pub const STRAY_KIND: &str = "slimeling";
 
+/// The rabbit of a chase (DG-200), for each time it has got away. In no biome's roster.
+pub const RABBITS: [&str; 4] = ["white_rabbit", "odd_rabbit", "tall_rabbit", "not_a_rabbit"];
+
 /// Who the `index`-th body of a room spawn is: the cast it names, or whatever lives in `biome`.
 /// The Shepherd's little ones are the same slimes the All-Father is made of (DG-89), and `hours`
-/// is one of each of what lives on Ometus's floor (DG-100).
+/// is one of each of what lives on Ometus's floor (DG-100). A `rabbit` goes alone, and its `index`
+/// is how often it has got away.
 pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str {
     match cast {
         Some("learner") => "learner",
         Some("shepherd") if index == 0 => "shepherd",
         Some("shepherd") => STRAY_KIND,
         Some("echo") => "grey_echo",
+        Some("rabbit") => RABBITS[index.min(RABBITS.len() - 1)],
         Some("late") => "late_one",
         Some("undone") => "undone",
         Some("hours") => ["undone", "late_one", "grey_echo"][index % 3],
@@ -2276,7 +2295,7 @@ pub fn cast_kind(cast: Option<&str>, biome: &str, index: usize) -> &'static str 
 /// walk up to a pack of boars and fight a pack of something else. That is the same
 /// "one funnel" discipline `softened_by_rank` and `blocking_field` are built on.
 pub fn dungeon_creature_kind(biome: &str, index: usize) -> &'static str {
-    let roster = creatures_for_biome(biome);
+    let roster = creatures_in_dungeons(biome);
     roster.get(index % roster.len().max(1)).copied().unwrap_or("forest_bloom_stalker")
 }
 
@@ -12049,6 +12068,19 @@ mod tests {
     }
 
     #[test]
+    fn the_briar_court_is_met_in_forest_dungeons_and_never_in_the_open() {
+        let b = Balance::load_default().unwrap();
+        for biome in BIOMES {
+            let (open, inside) = (creatures_for_biome(biome), creatures_in_dungeons(biome));
+            assert_eq!(&inside[..open.len()], open, "{biome} loses its own creatures behind a door");
+            assert!(open.iter().all(|k| b.creature[*k].faction != meld_proto::factions::FAE), "{biome}");
+        }
+        assert_eq!(biomes_of_creature("briarling"), vec!["field", "forest"]);
+        assert_eq!(b.creature["briarling"].faction, meld_proto::factions::FAE);
+        assert!((0..5).any(|i| dungeon_creature_kind("forest", i) == "briarling"));
+    }
+
+    #[test]
     fn a_dungeon_group_never_fights_itself() {
         let b = Balance::load_default().unwrap();
         let at_odds = |g: &[MonsterSpawn]| {
@@ -18388,6 +18420,17 @@ mod tests {
         );
         // Crafted gear is never a unique or a set piece — those are chased, not made.
         assert!(piece.unique_key.is_empty() && piece.set_key.is_empty());
+    }
+
+    #[test]
+    fn made_gear_says_once_how_rare_it_is() {
+        let b = Balance::load_default().unwrap();
+        for (rarity, said) in [("common", None), ("rare", Some("Rare")), ("epic", Some("Epic")), ("legendary", Some("Legendary"))] {
+            let name = rolled_gear(&b, 3, rarity, 0.0, "main_hand", "hunter", "forest", 7).name;
+            let words: Vec<&str> = name.split(' ').filter(|w| ["Common", "Rare", "Epic", "Legendary"].contains(w)).collect();
+            assert_eq!(words, said.into_iter().collect::<Vec<_>>(), "{name}");
+            assert!(said.is_none_or(|s| name.starts_with(s)), "{name}");
+        }
     }
 
     #[test]

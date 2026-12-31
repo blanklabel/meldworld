@@ -220,7 +220,16 @@ which lists its own dependencies, so a new one in `meld-client` goes there too.
 `client/scripts/build_ios.sh sim|device` makes an app for the simulator or an unsigned `.ipa`, which a
 phone refuses until it is signed. A crate with no phone support belongs in `meld-client`'s
 `cfg(not(any(target_os = "android", target_os = "ios")))` list. With the login boxes empty, Play
-starts as a guest.
+starts as a guest on the phone's own server; any other server wants a name. A phone's keyboard comes up only for a box marked
+`TypingBox` ([`phone_keys.rs`](client/crates/meld-client/src/phone_keys.rs), `SC-31`), which also keeps the box
+above the keyboard and turns what is written into keys, so a new box needs the marker and no more.
+
+**Which server the game plays on** is decided in [`server.rs`](client/crates/meld-client/src/server.rs)
+(`SC-20`): `MELD_SERVER`, else the Server box as it was last left, else the `MELD_DEFAULT_SERVER` it was
+built with, else this computer. A build with its own server starts it unless `MELD_SERVER` names another
+one on this computer. Autoplay and capture runs never read or keep the box. Addresses are read by
+`meld_proto::address`, for the game and for agents alike. Only certificates from public authorities are
+trusted, so a home-made one is refused.
 
 **There is no browser client.** The wasm build is removed — `make play` runs the
 NATIVE window against a local server, and every dev/QA toggle is a `MELD_*` env var
@@ -1425,7 +1434,8 @@ chunkier pixels beside it. See [`docs/asset-pipeline.md`](docs/asset-pipeline.md
 `world_render::creature_art_key`). Every set in `assets/creatures` that starts with a kind's name is
 one of its looks. A body is dealt one by its id on the map, with a shade of its own and a size a little
 off its kind's (`individual`, and `stature::SIZES`, where every new kind needs a row: all the art fills its frame alike), and the fight is told that id (`seen:<id>`), so what you walk up to is what you
-fight. `_pack_leader` sets are for leaders, and young ones (`YOUNG`) are only ever minions. A kind
+fight. `_pack_leader` sets are for leaders. Young ones (`YOUNG`) are for minions, and for any body of a
+dungeon pack but the first; `dealt` hands a dungeon pack every look before it repeats one. A kind
 needs two ordinary looks or more, and a test refuses the same picture twice:
 `client/scripts/make_creature_coats.py` recolors a set into another look. Sets nobody is wearing are
 let go (`CREATURE_SETS_KEPT`), because all of them together are over a gigabyte.
@@ -2028,6 +2038,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   stairs, as for a new player (`delve_coach.rs`). Autoplay alone has neither. Nobody answers
   the stair, so the run stops there. The two lessons that stop a fight (`guide.rs`, DG-104) never
   come under autoplay: use `meld-game-hands` on a fresh account to see them.
+- **`MELD_SPLIT=1`** with `MELD_BATTLE=1` shows a slime coming apart, over and over.
 - **`MELD_WINDOW_AT=<x>,<y>`** with `MELD_WINDOWED=1` creates the window there, in desktop
   pixels, without taking the keyboard, so a run opens on the screen its watcher wants. Add
   `MELD_OFFSCREEN=1` to keep it under the other windows and still capture.
@@ -2037,7 +2048,7 @@ pure) let you load a SPECIFIC world on demand instead of random-walking into it:
   goal with that much of its clock left (drawing only), and **`MELD_GOAL_AGE=<seconds>`** holds
   it that far into coming down (DG-64). `MELD_GOAL=clock:20` is a floor falling in. With `MELD_ARENA` the mockup
   fight happens on that floor.
-- **`MELD_FOUND=<tier>`** starts a dive with a found piece for every slot of every hero, worn by
+- **`MELD_FOUND=<tier>[:<rarity>]`** starts a dive with a found piece for every slot of every hero, worn by
   nobody, so putting loot on can be tried.
 - **Traps and puzzle pieces are [`contraptions.rs`](client/crates/meld-client/src/contraptions.rs)**,
   cut from the floor's own stone and joined to the nearest wall. `trap:<kind>:hidden` is one only a
@@ -2588,6 +2599,13 @@ server says nothing of the crack until then, and what he leaves is hidden from e
 art that `client/scripts/pour_allfather.py` fits to the game and pours out of his heap.
 `MELD_WORDS=allfather[2]+giant|beast|heads` shows them, and `MELD_DELVE_FLOOR=stray|aside` goes there
 (with `MELD_FOLLOW=1` autoplay follows the slime down).
+
+**THE RABBIT RUN IS ONE FLOOR THAT TURNS INTO ANOTHER** (`DG-200`, `meld_dungeon_run::rabbit`). A rabbit
+gets away four times and the fifth catch is a boss (`hindmost`). The floor's look goes through
+`looks::TURNS` and its tune through `music::RUNS` as it does, both on `DungeonSceneRes::turned`, so ask
+`built_as()` what to draw and never `look`. `MELD_DELVE=rabbit_run MELD_DELVE_FLOOR=d1:lap<n>` starts
+behind it after `n` escapes. The tune is ours, in the style of an old song that is still in copyright:
+never put that song's own notes in.
 
 **A WIND-UP SHOWS WHAT ANSWERS IT, AND A CREATURE ABOUT TO ACT CAN BE SENT BACK** (`DG-67`,
 `DG-123`, `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1

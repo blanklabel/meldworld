@@ -114,7 +114,24 @@ fn ground(look: &str) -> Ground {
         // Polished dry: the gold set in it is the shader's.
         "still_point" => g([0.34, 0.14, 0.14, 0.14, 0.12, 0.03, 0.06, 0.03], (0.0, 4.0, 0.4), [0.010, 0.014, 0.040, 0.5], [0.020, 0.030, 0.070, 0.3], none, [DRY, 0.0, 1.0, 0.0], [0.30, 0.0, 0.0, 0.0]),
         "gathering" => g([0.38, 0.28, 0.05, 0.12, 0.05, 0.02, 0.06, 0.04], (3.0, 1.0, 0.45), [0.022, 0.10, 0.09, 0.6], [0.09, 0.24, 0.20, 0.2], none, [DRY, 0.0, 1.0, 0.6], [0.25, 0.0, 0.0, 0.0]),
+        // Grass worn to earth.
+        "rabbit_run" => g([0.26, 0.20, 0.16, 0.12, 0.10, 0.08, 0.05, 0.03], (5.0, 6.0, 0.7), [0.05, 0.035, 0.020, 0.60], [0.12, 0.085, 0.045, 0.3], none, [DRY, 0.0, 1.0, 0.4], [0.55, 0.0, 0.0, 0.0]),
+        "long_burrow" => g([0.24, 0.12, 0.20, 0.08, 0.14, 0.06, 0.08, 0.08], (5.0, 6.0, 0.8), [0.05, 0.012, 0.020, 0.94], [0.16, 0.04, 0.055, 0.70], none, [0.78, 0.0, 2.6, 0.5], [0.30, 0.2, 0.2, 0.0]),
+        // What lies in it is not water, and there are stars a long way down.
+        "inside_it" => g([0.24, 0.20, 0.12, 0.10, 0.14, 0.08, 0.05, 0.07], (4.0, 2.0, 0.8), [0.012, 0.004, 0.030, 0.98], [0.20, 0.03, 0.10, 0.80], [0.42, 0.10, 0.60, 0.22], [0.66, 0.20, 3.4, 0.5], [0.16, 0.5, 0.6, 0.0]),
         _ => g([0.34, 0.05, 0.16, 0.05, 0.28, 0.03, 0.06, 0.03], (3.0, 1.0, 0.55), [0.40, 0.42, 0.46, 0.96], [0.72, 0.74, 0.78, 0.80], [0.30, 0.30, 0.26, 0.05], [0.72, 0.0, 2.8, 0.35], [0.20, 0.8, 0.35, 0.0]),
+    }
+}
+
+/// How much a look's dry floor mirrors, 0 for stone nobody has polished.
+fn polished(look: &str) -> f32 {
+    match look {
+        "still_point" => 0.55,
+        "velvet_hall" => 0.28,
+        "inside_it" => 0.30,
+        "gathering" => 0.25,
+        "panopticon" => 0.16,
+        _ => 0.0,
     }
 }
 
@@ -144,7 +161,7 @@ pub(crate) fn warm(picture: &Handle<Image>) -> FloorMat {
 /// How raggedly one tile of a floor runs into the next: earth and rock do, laid stone does not.
 fn ragged(look: &str) -> f32 {
     match look {
-        "swamp" | "hollow_tree" | "ice_cave" | "lava_cave" | "bone_hive" | "gathering" => 0.7,
+        "swamp" | "hollow_tree" | "ice_cave" | "lava_cave" | "bone_hive" | "gathering" | "rabbit_run" | "long_burrow" | "inside_it" => 0.7,
         _ => 0.0,
     }
 }
@@ -275,7 +292,7 @@ fn lay(
                 glow: Vec4::from(g.glow),
                 lie: Vec4::from(g.lie),
                 nature: Vec4::from(g.nature),
-                way: Vec4::new(ragged(&look), rings(&look), 0.0, 0.0),
+                way: Vec4::new(ragged(&look), rings(&look), polished(&look), 0.0),
                 home: homeward(&look, area, *screen.get() == Screen::Battle),
                 tiles,
                 lit,

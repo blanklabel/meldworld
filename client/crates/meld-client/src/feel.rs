@@ -98,9 +98,16 @@ pub(crate) struct BattleFeel {
     pub ability_scene: f32,
     /// How soft the far and near edges of the picture go underground, 0 for off (`soft_focus`).
     pub soft_focus: f32,
+    /// How much of a place's own colors the picture takes underground, 0 for none (`mood`).
+    pub mood: f32,
     /// How wide the rays round torches and the shafts overhead are drawn, 0 for none
     /// (`light_beams`).
     pub light_beams: f32,
+
+    /// How strongly wet and polished floors mirror what stands on them, 0 for not (`soft_focus`).
+    pub mirror: f32,
+    /// Whether the map breaks like glass when a fight starts, 0 for no (`shatter`).
+    pub shatter: f32,
 
     /// Seconds the view and everybody in it take to turn to the pack that is left.
     pub turn_ttl: f32,
@@ -122,6 +129,8 @@ pub(crate) struct BattleFeel {
     /// How hard a death shakes the picture, and how much light it gives off.
     pub death_shake: f32,
     pub death_light: f32,
+    /// How much is made of the blow that fells a boss and ends the fight, 0 for none (`finisher`).
+    pub finisher: f32,
 }
 
 impl Default for BattleFeel {
@@ -166,6 +175,9 @@ impl Default for BattleFeel {
             boss_scene: 1.0,
             ability_scene: 1.0,
             soft_focus: 1.0,
+            shatter: 1.0,
+            mirror: 1.0,
+            mood: 1.0,
             light_beams: 1.0,
             turn_ttl: 1.2,
             badge_in_ttl: 0.24,
@@ -176,6 +188,7 @@ impl Default for BattleFeel {
             boss_death_pace: 1.0,
             death_rest: 0.3,
             death_shake: 0.8,
+            finisher: 1.0,
             death_light: 900_000.0,
         }
     }
@@ -236,6 +249,9 @@ impl BattleFeel {
                 "boss_scene" => self.boss_scene = v,
                 "ability_scene" => self.ability_scene = v,
                 "soft_focus" => self.soft_focus = v,
+                "shatter" => self.shatter = v,
+                "mirror" => self.mirror = v,
+                "mood" => self.mood = v,
                 "light_beams" => self.light_beams = v,
                 "turn_ttl" => self.turn_ttl = v,
                 "badge_in_ttl" => self.badge_in_ttl = v,
@@ -246,6 +262,7 @@ impl BattleFeel {
                 "boss_death_pace" => self.boss_death_pace = v,
                 "death_rest" => self.death_rest = v,
                 "death_shake" => self.death_shake = v,
+                "finisher" => self.finisher = v,
                 "death_light" => self.death_light = v,
                 _ => warn!("MELD_FEEL: no such knob `{key}`"),
             }

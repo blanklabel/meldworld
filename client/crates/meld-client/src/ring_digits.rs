@@ -228,12 +228,12 @@ pub(crate) fn spawn_ring_digits(
 /// the whole of every hit.
 ///
 /// A ring that is `fading` shows how much of the fall is left, so what is gone is HP below zero.
-pub(crate) fn ring_label(shown: f32, fading: bool, c: &meld_client::net::CombatantView) -> String {
+pub(crate) fn ring_label(shown: f32, out_of: f32, fading: bool, c: &meld_client::net::CombatantView) -> String {
     if fading {
         let below = ((1.0 - shown) * c.max_hp as f32).round() as i32;
         return format!("{}/{}", -below, c.max_hp);
     }
-    format!("{}/{}", battle_rings::shown_hp(shown, c), c.max_hp)
+    format!("{}/{}", battle_rings::shown_hp(shown, out_of, c), out_of.round() as i32)
 }
 
 /// Lay every body's digits along the front of its own ring.
@@ -287,7 +287,7 @@ fn place_one(
         return None;
     }
     let (ring, ring_tf) = rings.iter().find(|(r, _)| r.id == digit.id)?;
-    let label = ring_label(ring.shown, ring.fading, c);
+    let label = ring_label(ring.shown, ring.out_of, ring.fading, c);
     let ch = label.chars().nth(digit.slot)?;
     let cell = CHARS.chars().position(|k| k == ch)?;
 

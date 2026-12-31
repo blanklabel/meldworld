@@ -606,7 +606,10 @@ pub(crate) fn spawn_enemy_actor(
     // drawing them identically made a 3.8x health gap look broken. Size is the read the
     // balance table already assumes ("one big spider with four little ones").
     let h = match &creature_frames {
-        Some(_) => h * stature::size_among(&kind, standing(&c.statuses)),
+        Some(_) => {
+            let stands = crate::world_render::drawn_as(&kind, standing(&c.statuses), seen_as(&c.statuses, &c.id));
+            h * stature::size_among(&kind, stands)
+        }
         None => h * pack_scale(&c.statuses),
     };
     let h = h * halved_size(&c.statuses);
@@ -2007,6 +2010,7 @@ pub(crate) fn battle_camera(
     feel: Res<BattleFeel>,
     fx: Res<crate::battle_fx::BattleFx>,
     unrest: Res<floor_fall::Unrest>,
+    finisher: Res<crate::finisher::Finisher>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     bodies: Query<(&Transform, &Reach), Without<Camera3d>>,
     mut cam_q: Query<
@@ -2045,6 +2049,7 @@ pub(crate) fn battle_camera(
         // FRONT and the front had nowhere to go. Aiming nearer the party lifts the whole
         // formation; the extra height and distance keep the creature line in frame.
         *t = bcam.turn.swing(battle_view(dist, at.y));
+        finisher.lean_in(&mut t);
         // A HEAVY BLOW MOVES THE WHOLE FRAME. Applied AFTER `looking_at` and to the
         // translation only, so the camera is displaced rather than re-aimed — rotating it
         // swings the whole arena and reads as the world moving, not as an impact.

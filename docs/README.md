@@ -69,6 +69,8 @@ is the human table of contents.
   authoritative server's concurrency ceiling (interest indexing → sim/IO split →
   world sharding) without breaking the single-owner/no-locks loop; includes a
   forward-compat analysis of overworld hazards, sieged player towns, and the Shift.
+- [`proposals/public-server.md`](proposals/public-server.md) — **A public server** (`SC-21`):
+  what the server uses, where it could run and what that costs, and what has to be built first.
 - [`proposals/parties-and-guilds.md`](proposals/parties-and-guilds.md) — **Co-op
   groups & guilds** (epic **SOC**): durable player groups (the Lobby made
   persistent), guilds chartered in the Last City, ranks/permissions, a shared guild

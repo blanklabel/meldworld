@@ -484,6 +484,9 @@ pub mod world {
         pub level: u32,
         #[serde(default, skip_serializing_if = "is_zero")]
         pub levels: u32,
+        /// `Some` on a floor with a rabbit to run down (DG-200): how often it has got away.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub chase: Option<u32>,
     }
     impl Message for FloorGoal {
         const TYPE: &'static str = "world.floor_goal";
@@ -3142,6 +3145,7 @@ mod tests {
             number: 3,
             level: 1,
             levels: 3,
+            chase: None,
         };
         let s = serde_json::to_string(&goal).unwrap();
         assert_eq!(serde_json::from_str::<world::FloorGoal>(&s).unwrap(), goal);

@@ -15,10 +15,10 @@
 /// Every named boss as `(key, title)`, in tier order: elite (gloamhound, rustfang),
 /// miniboss (choirmother, pyrewarden), dungeon (sepulcher, hollowbishop), region
 /// (ironmaw, weepingcolossus), biome (miredrowned, ashenleviathan), then the
-/// dungeon-only courts ([`DUNGEON_ONLY`]): the major bosses of The Still Point ([`MAJOR`]) and
-/// then the hidden one ([`HIDDEN`]). Each key has a PixelLab sprite set under the
+/// dungeon-only courts ([`DUNGEON_ONLY`]): the major bosses of The Still Point ([`MAJOR`]), what
+/// a rabbit turns out to be (DG-200), and then the hidden one ([`HIDDEN`]). Each key has a PixelLab sprite set under the
 /// client's `assets/bosses/<key>/`.
-pub const BOSSES: [(&str, &str); 16] = [
+pub const BOSSES: [(&str, &str); 17] = [
     ("gloamhound", "Gloamhound"),
     ("rustfang", "Rustfang"),
     ("choirmother", "Choirmother"),
@@ -34,6 +34,7 @@ pub const BOSSES: [(&str, &str); 16] = [
     ("nestiph", "Nestiph"),
     ("slake", "Slake"),
     ("ometus", "Ometus"),
+    ("hindmost", "The Hindmost"),
     ("allfather", "The All-Father"),
 ];
 
@@ -60,7 +61,7 @@ pub fn leaves_a_keepsake(key: &str) -> Option<&'static str> {
 /// down into its barrow to find it would otherwise turn up standing in a field at d3200.
 /// The open-world pools ask [`wanders_the_overworld`]; a dungeon claims its own by name
 /// in its `[boss.B1] sprite`.
-pub const DUNGEON_ONLY: &[&str] = &["briarlord", "termina", "nestiph", "slake", "ometus", HIDDEN];
+pub const DUNGEON_ONLY: &[&str] = &["briarlord", "termina", "nestiph", "slake", "ometus", "hindmost", HIDDEN];
 
 /// Bespoke DUNGEON sprites: an authored dungeon's `[boss.B1] sprite` that gets a real
 /// animated sprite set but is NOT one of the named bosses.

@@ -2787,6 +2787,18 @@ aggression = "aggressive"
 flees = false
 loot_kind = "spore_pod"
 
+[creature.briarling]        # DG-194: forest dungeon floors only. Quick, thorny, and soon cut down
+base_hp = 46
+base_atk = 7
+base_def = 1
+speed_stat = 92
+xp_reward = 52
+encounter_class = "standard"
+faction = "fae"
+aggression = "territorial"
+flees = false
+loot_kind = "forest_bloom_petal"
+
 # --- The ooze (SLIME lineage). A third archetype beside swarmer and bruiser: an
 # ABSORBER. Its `Body::Amorphous` already halves slash and blunt and takes most of a
 # spike, so its defence is a damage PROFILE rather than a big `base_def` — which is what
@@ -3015,6 +3027,54 @@ faction = "construct"
 aggression = "passive"
 flees = false
 loot_kind = "velvet_strand"
+
+[creature.white_rabbit]     # DG-200: in no roster. Alone, and it gets away; this is what is met first
+base_hp = 150
+base_atk = 9
+base_def = 3
+speed_stat = 118
+xp_reward = 72
+encounter_class = "standard"
+faction = "beast"
+aggression = "passive"
+flees = false
+loot_kind = "boar_tusk"
+
+[creature.odd_rabbit]       # DG-200: the second time
+base_hp = 175
+base_atk = 10
+base_def = 3
+speed_stat = 112
+xp_reward = 80
+encounter_class = "standard"
+faction = "beast"
+aggression = "passive"
+flees = false
+loot_kind = "boar_tusk"
+
+[creature.tall_rabbit]      # DG-200: the third
+base_hp = 200
+base_atk = 11
+base_def = 3
+speed_stat = 100
+xp_reward = 88
+encounter_class = "standard"
+faction = "beast"
+aggression = "passive"
+flees = false
+loot_kind = "boar_tusk"
+
+[creature.not_a_rabbit]     # DG-200: the fourth, and it gets away again
+base_hp = 230
+base_atk = 12
+base_def = 3
+speed_stat = 92
+xp_reward = 96
+encounter_class = "standard"
+faction = "beast"
+aggression = "passive"
+flees = false
+loot_kind = "boar_tusk"
 
 [creature.dune_colossus]    # desert BRUISER — a slow, armoured wall that hits hard
 base_hp = 152
@@ -3946,6 +4006,17 @@ full_caught = 1.1
 learner_mult = 0.2            # of the kind of damage that hurt it last
 shepherd_every_turns = 2      # turns of its own between standing its little ones up
 shepherd_raises_at = 0.6      # of their HP
+
+# The Rabbit Run (DG-200): one straight floor with a rabbit running down it. Distances are in
+# cells; a hero walks 6 a second. It stops at a hole each lap, so somebody slower still
+# catches it. [TUNABLE]
+[rabbit_run]
+in_the_underfold = 0.34       # of its runs have the floor, in place of one with no boss
+sees = 7.0                    # it runs from anybody it can see this close
+caught = 1.2
+head_start = 9.0              # how far ahead it is after a fight; over `sees`, so it looks back
+speeds = [4.7, 4.9, 5.1, 5.3, 5.0]  # each time it has got away, from none
+gone_at = [0.55, 0.5, 0.45, 0.4]    # it leaves the fight under this share of its HP, each time
 
 # Ometus's floor (DG-100): everything done there happens again. Distances are in cells, hits are
 # shares of max HP. [TUNABLE]

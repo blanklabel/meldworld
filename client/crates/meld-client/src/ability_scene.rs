@@ -274,6 +274,14 @@ const BOSS_ROWS: &[Row] = &[
     row("chains_of_the_first_shift", Dark, 4, [0.6, 1.1, 1.3]),
     row("the_ground_forgets", Impact, 4, [1.3, 1.1, 0.8]),
     row("the_still_point", Well, 5, [0.9, 1.6, 1.7]),
+    row("hind_leg", Impact, 2, [1.5, 1.2, 1.1]),
+    row("it_sings_your_part", Mind, 5, [1.5, 0.7, 1.0]),
+    row("it_was_never_running", Ghost, 5, [1.3, 1.1, 1.4]),
+    row("take_the_last", Dark, 6, [1.3, 0.25, 0.4]),
+    row("all_its_ears", Slash, 5, [1.6, 0.7, 0.7]),
+    row("every_rabbit_there_was", Ripple, 7, [1.5, 1.4, 1.3]),
+    row("the_bottom_of_the_hole", Well, 9, [0.8, 0.3, 1.1]),
+    row("it_holds_its_breath", Swell, 4, [0.7, 0.5, 1.4]),
 ];
 
 fn row_of(key: &str) -> Option<&'static Row> {

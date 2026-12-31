@@ -27,6 +27,7 @@ const KIND_SEAT: i32 = 17;
 const KIND_ECHO: i32 = 18;
 const KIND_CRAWL: i32 = 19;
 const KIND_GATHER: i32 = 20;
+const KIND_CHASE: i32 = 21;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;

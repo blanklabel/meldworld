@@ -18,6 +18,7 @@
 //! - [`http`] — HTTP request/response DTOs.
 //! - [`limits`] — field bounds and validators (docs/edge-cases/limits.md).
 
+pub mod address;
 pub mod abilities;
 pub mod affixes;
 pub mod bosses;

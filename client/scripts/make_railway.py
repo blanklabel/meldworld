@@ -105,18 +105,18 @@ PITCH = math.radians(20)
 LIGHT = np.array([-0.55, 0.75, 0.50]) / np.linalg.norm([-0.55, 0.75, 0.50])
 
 
-def render(scene, way):
+def render(scene, way, size=SIZE, foot=FOOT, across=(22, 162), down=(8, 156)):
     dx, dy = way
     norm = math.hypot(dx, dy)
     dx, dy = dx / norm, dy / norm
     to_local = np.array([[dy, 0, -dx], [0, 1, 0], [dx, 0, dy]])
-    xs, ys = np.arange(22, 162), np.arange(8, 156)
+    xs, ys = np.arange(*across), np.arange(*down)
     px, py = np.meshgrid(xs, ys)
     px, py = px.ravel(), py.ravel()
     right = np.array([1.0, 0, 0])
     up = np.array([0, math.cos(PITCH), -math.sin(PITCH)])
     ray = np.array([0, -math.sin(PITCH), -math.cos(PITCH)])
-    start = np.outer(px - 92 + 0.5, right) + np.outer(FOOT - py - 0.5, up) - ray * 200
+    start = np.outer(px - size / 2 + 0.5, right) + np.outer(foot - py - 0.5, up) - ray * 200
 
     t = np.zeros(len(px))
     hit = np.zeros(len(px), bool)
@@ -130,8 +130,8 @@ def render(scene, way):
         if not len(live):
             break
 
-    img = np.zeros((SIZE, SIZE, 4), np.uint8)
-    depth = np.full((SIZE, SIZE), 1e9)
+    img = np.zeros((size, size, 4), np.uint8)
+    depth = np.full((size, size), 1e9)
     idx = np.nonzero(hit)[0]
     p = (start[idx] + t[idx, None] * ray) @ to_local.T
     part = scene.field(p).argmin(1)

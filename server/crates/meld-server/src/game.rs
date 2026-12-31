@@ -679,9 +679,14 @@ fn drawn_floors(balance: &Balance, def: &meld_dungeon_content::DungeonDef, seed:
     if let Some(below) = def.below.as_deref().and_then(meld_dungeon_content::by_name) {
         run = meld_dungeon_content::join(run, below);
     }
-    match def.aside.as_deref().and_then(meld_dungeon_content::by_name) {
-        Some(beside) => meld_dungeon_content::join_aside(run, beside, seed),
-        None => run,
+    if let Some(beside) = def.aside.as_deref().and_then(meld_dungeon_content::by_name) {
+        run = meld_dungeon_content::join_aside(run, beside, seed);
+    }
+    match def.detour.as_deref().and_then(meld_dungeon_content::by_name) {
+        Some(guest) if roll_unit(seed ^ hash_str("detour")) < balance.rabbit_run.in_the_underfold => {
+            meld_dungeon_content::detour(run, guest, seed)
+        }
+        _ => run,
     }
 }
 
@@ -970,23 +975,21 @@ fn major_boss_piece(balance: &Balance, boss: &str, party: &[&str], seed: u64) ->
     for stat in [&mut piece.atk_bonus, &mut piece.def_bonus, &mut piece.spd_bonus] {
         *stat = (f64::from(*stat) * balance.gear_rarity.legendary_mult).round() as i32;
     }
-    // The client reads how rare a piece is off its name.
-    piece.name = format!("Legendary {}", piece.name);
     piece
 }
 
-/// `MELD_FOUND=<tier>` (testing only): start a dive with one found piece for every slot of
+/// `MELD_FOUND=<tier>[:<rarity>]` (testing only): start a dive with one found piece for every slot of
 /// every hero, on nobody, so putting loot on can be tried without first finding any.
 fn dev_found(balance: &Balance, classes: &[CharacterClass]) -> Vec<LootGear> {
-    let Some(tier) = std::env::var("MELD_FOUND").ok().and_then(|v| v.trim().parse::<i32>().ok()) else {
-        return Vec::new();
-    };
+    let asked = std::env::var("MELD_FOUND").unwrap_or_default();
+    let (tier, rarity) = asked.trim().split_once(':').unwrap_or((asked.trim(), "rare"));
+    let Ok(tier) = tier.parse::<i32>() else { return Vec::new() };
     let slots = meld_proto::equipment::SLOTS;
     classes
         .iter()
         .enumerate()
         .flat_map(|(i, c)| slots.iter().enumerate().map(move |(j, s)| (meld_run::class_key(*c), *s, (i * 10 + j) as u64)))
-        .map(|(class, slot, seed)| unworn(meld_world::rolled_gear(balance, tier, "rare", 0.0, slot, class, "forest", seed)))
+        .map(|(class, slot, seed)| unworn(meld_world::rolled_gear(balance, tier, rarity, 0.0, slot, class, "forest", seed)))
         .collect()
 }
 
@@ -3363,6 +3366,11 @@ fn device_tag(kind: &ObjectKind, active: bool, open: bool) -> Option<String> {
     Some(format!("device:{key}:{}", u8::from(on)))
 }
 
+fn rabbit_chase(b: &Balance) -> meld_dungeon_run::rabbit::Chase {
+    let r = &b.rabbit_run;
+    meld_dungeon_run::rabbit::Chase { sees: r.sees, caught: r.caught, head_start: r.head_start, speeds: r.speeds.clone() }
+}
+
 fn railway_timetable(b: &Balance) -> meld_dungeon_run::railway::Timetable {
     let r = &b.railway;
     meld_dungeon_run::railway::Timetable {
@@ -4460,7 +4468,7 @@ impl WorldActor {
         // `MELD_DELVE_FLOOR` (DEV/QA): start where that floor's stair up arrives, or by the
         // vendor of a shop; `:boss` starts beside its boss, to measure the fight alone,
         // `:trap` two cells west of one of its traps, `:stair` three west of its stair down, and
-        // `:<x>,<y>` on that square.
+        // `:<x>,<y>` on that square. `:lap<n>` is a rabbit's floor once it has got away `n` times.
         let named = std::env::var("MELD_DELVE_FLOOR").ok().or_else(|| {
             let boss = std::env::var("MELD_DELVE_BOSS").ok()?;
             let (key, _) = self.dungeon_of(first)?;
@@ -4474,8 +4482,9 @@ impl WorldActor {
     fn drop_to_floor(&mut self, party: &[String], want: &str) {
         let Some((key, _)) = party.first().and_then(|p| self.dungeon_of(p)) else { return };
         let Some(d) = self.dungeons.get_mut(&key) else { return };
-        let grids = &d.def().grids;
         let (want, beside) = want.split_once(':').unwrap_or((want, ""));
+        let behind_it = beside.strip_prefix("lap").and_then(|n| d.rabbit_after(n.parse().ok()?)).map(|p| Position::new(p.x - 5.0, p.y));
+        let grids = &d.def().grids;
         let at_boss = beside == "boss";
         let cell = beside.split_once(',').and_then(|(x, y)| Some(meld_dungeon_run::cell_center(x.parse().ok()?, y.parse().ok()?)));
         let Some(floor) = delve_floor_named(grids, want) else {
@@ -4509,6 +4518,7 @@ impl WorldActor {
             _ if beside == "stair" && down.is_some() => {
                 down.map(|s| meld_dungeon_run::cell_center(s.x - 3, s.y)).unwrap()
             }
+            _ if behind_it.is_some_and(|c| d.walkable(floor, c)) => behind_it.unwrap(),
             _ if cell.is_some_and(|c| d.walkable(floor, c)) => cell.unwrap(),
             _ if !two.is_empty() => two[0].1,
             _ if beside == "trap" && trap.is_some() => trap.map(|t| meld_dungeon_run::cell_center(t.x - 2, t.y)).unwrap(),
@@ -4662,6 +4672,7 @@ impl WorldActor {
             number,
             level,
             levels,
+            chase: d.rabbit().filter(|r| r.floor == floor).map(|r| r.escapes() as u32),
         })
     }
 
@@ -4741,6 +4752,42 @@ impl WorldActor {
             .collect();
         let fights = self.battles.iter().filter_map(|b| b.dungeon.as_ref()).filter(|db| db.key == key);
         (free, fights.flat_map(|db| db.cleared.iter().cloned()).collect())
+    }
+
+    /// One tick of a rabbit running from the party (DG-200), and the fight once it is caught.
+    fn step_rabbits(&mut self, now: u64, dt: f64) -> Vec<Outgoing> {
+        use meld_dungeon_run::rabbit::Mishap;
+        if barren_world() {
+            return Vec::new();
+        }
+        let (cfg, wall) = (rabbit_chase(&self.balance), now_ms());
+        let keys: Vec<u64> = self.dungeons.iter().filter(|(_, d)| d.rabbit().is_some()).map(|(k, _)| *k).collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let (free, frozen) = self.free_and_fighting(key, wall);
+            let Some(d) = self.dungeons.get_mut(&key) else { continue };
+            let Some(met) = d.step_rabbit(now, dt, &cfg, &free, &frozen) else { continue };
+            let Some(r) = d.rabbit().cloned() else { continue };
+            let pinned = d.pinned(&r.id, now);
+            let (biome, eff_dist) = (d.def().floor_biome(r.floor).to_string(), d.effective_distance(r.floor));
+            let sprite = match d.def().objects.get(&r.boss) {
+                Some(ObjectKind::Boss { sprite, .. }) => sprite.clone(),
+                _ => continue,
+            };
+            let (pid, id, boss_kind, opening) = match met {
+                Mishap::Caught { player, running } => {
+                    let opening = if running || pinned { meld_battle::Opening::Surprise } else { meld_battle::Opening::Rolled };
+                    (player, &r.id, None, opening)
+                }
+                Mishap::TurnedRound(player) => (player, &r.boss, Some(sprite.as_str()), meld_battle::Opening::Rolled),
+            };
+            out.extend(self.start_dungeon_battle(
+                &pid,
+                key,
+                DungeonFight { cleared_id: id, boss_kind, count: 1, biome: &biome, eff_dist, floor: r.floor, opening },
+            ));
+        }
+        out
     }
 
     /// One tick of what grows on Nestiph's floor (DG-96).
@@ -5070,7 +5117,7 @@ impl WorldActor {
             let mut taken: HashSet<String> = frozen;
             for (pid, floor, pos) in &free {
                 let met = |id: &str, b: &meld_dungeon_run::PackBody| {
-                    !taken.contains(id) && (id != STRAY || b.pos.distance_to(pos) <= stray_touch)
+                    !taken.contains(id) && !d.is_the_rabbit(id) && (id != STRAY || b.pos.distance_to(pos) <= stray_touch)
                 };
                 if let Some((id, body)) = d.pack_touching(*floor, *pos, touch, |id, b| met(id, b)) {
                     taken.insert(id.clone());
@@ -5156,6 +5203,10 @@ impl WorldActor {
     /// The boss, and its sprite, that somebody at `pos` would be fighting.
     fn boss_in_reach(&self, key: u64, floor: usize, pos: Position) -> Option<(String, String)> {
         let d = self.dungeons.get(&key)?;
+        // Nobody meets what a rabbit is until they have caught it.
+        if d.rabbit().is_some_and(|r| r.floor == floor) {
+            return None;
+        }
         let boss = |id: &str| match d.def().objects.get(id) {
             Some(ObjectKind::Boss { sprite, .. }) if !d.is_active(id) && !self.being_fought(key, id) => {
                 Some((id.to_string(), sprite.clone()))
@@ -6283,6 +6334,10 @@ impl WorldActor {
                             Some(ObjectKind::Vendor(keeper)) if keepers::is_in(d, &self.balance, id) => {
                                 entities.push(dungeon_prop(format!("dvendor-{id}"), pos, &format!("vendor:{}", keeper.wire())));
                             }
+                            Some(ObjectKind::Boss { .. }) if d.rabbit().is_some_and(|r| r.boss == *id) => {}
+                            Some(ObjectKind::Burrow) => {
+                                entities.push(dungeon_prop(format!("dburrow-{id}"), pos, "device:burrow:0"));
+                            }
                             Some(ObjectKind::Boss { sprite, .. }) if !d.is_active(id) && seen(x, y) => {
                                 // A dungeon boss carries its authored sprite in the KIND
                                 // slot (its art is its identity down here), and names
@@ -6340,9 +6395,10 @@ impl WorldActor {
                                     kinds.dedup();
                                     format!(":group:{n}:kinds:{}", kinds.join(","))
                                 });
-                                let lead = (0..n).max_by_key(|&i| d.creature_level(floor, id, i)).filter(|_| cast.is_none() && !d.has_elite(id)).unwrap_or(0);
+                                let lead = (0..n).rev().max_by_key(|&i| d.creature_level(floor, id, i)).filter(|_| cast.is_none() && !d.has_elite(id)).unwrap_or(0);
                                 for i in 0..n {
                                     let index = cast.map_or_else(|| d.roster_index(id, i), |_| i);
+                                    let index = if d.is_the_rabbit(id) { d.rabbit().map_or(0, |r| r.looks_like()) } else { index };
                                     let kind = meld_world::cast_kind(cast, def.floor_biome(floor), index);
                                     let kind = if kind == "grey_echo" { echo_of(cast, i, &party_keys(&self.party_classes, pid)) } else { kind.to_string() };
                                     // Fanned around the cell rather than stacked on its
@@ -7191,7 +7247,8 @@ impl WorldActor {
         let balance = &self.balance;
         let delve = self.dungeons.get(&key).filter(|d| d.def().delve);
         let base_bodies = count.max(1) as usize;
-        let alone = cleared_id == STRAY;
+        let rabbit = self.dungeons.get(&key).filter(|d| d.is_the_rabbit(cleared_id)).and_then(|d| d.rabbit()).map(|r| r.escapes());
+        let alone = cleared_id == STRAY || rabbit.is_some();
         // CO-OP in a delve grows the fight with the table: each player beyond the first
         // adds monsters to a group (a boss, one body, gains health instead).
         let bodies = if delve.is_some() && !alone {
@@ -7238,7 +7295,7 @@ impl WorldActor {
                 .enumerate()
                 .map(|(i, (at, _))| {
                     let id = format!("dspawn-{cleared_id}-{i}");
-                    let kind = meld_world::cast_kind(Some(cast), biome, i);
+                    let kind = meld_world::cast_kind(Some(cast), biome, rabbit.unwrap_or(i));
                     let mut m = meld_world::MonsterSpawn::at_depth(balance, id, kind, *at, seed.wrapping_add(i as u64));
                     let hers = matches!(cast, "winder" | "signalman" | "boiler" | "taken" | "sower" | "waiter" | "chair" | "guest");
                     if kind == meld_world::STRAY_KIND || (hers && i > 0) {
@@ -7261,6 +7318,9 @@ impl WorldActor {
         for m in &mut enemies {
             m.atk = of(m.atk, grid.and_then(|g| g.attack_percent));
             m.max_hp = of(m.max_hp, grid.and_then(|g| g.health_percent));
+            if rabbit.is_some() {
+                m.max_hp += (f64::from(m.max_hp) * self.balance.worldgen.delve_coop_boss_hp_per_player).round() as i32 * players.saturating_sub(1) as i32;
+            }
             m.hp = m.max_hp;
         }
         let left = delve.map_or(1.0, |d| d.pack_left(cleared_id));
@@ -7388,8 +7448,12 @@ impl WorldActor {
         let Some(d) = self.dungeons.get(&key) else { return Vec::new() };
         let Some(fight) = Self::pack_as_fight(d, id, floor) else { return Vec::new() };
         let (mut spawns, pay) = self.muster_pack(pid, key, &fight, players, now_ms());
+        let grid = self.dungeons.get(&key).and_then(|d| d.def().grids.get(floor));
+        let ease = grid.and_then(|g| g.joiners_percent).unwrap_or(100) as i32;
         for m in &mut spawns {
-            m.atk = (m.atk * self.balance.worldgen.delve_pile_in_attack_percent / 100).max(1);
+            m.atk = (m.atk * self.balance.worldgen.delve_pile_in_attack_percent / 100 * ease / 100).max(1);
+            m.max_hp = (m.max_hp * ease / 100).max(1);
+            m.hp = m.hp.min(m.max_hp);
         }
         let room = self.balance.worldgen.delve_pile_in_max_foes + players.saturating_sub(1);
         if standing + spawns.len() > room {
@@ -7527,7 +7591,16 @@ impl WorldActor {
             None => {
                 let (pack, pay) = inst.muster_pack(pid, key, &fight, party_players.len(), seed);
                 if in_delve {
-                    let by = GrowBy::Bodies { pack: cleared_id.to_string(), met: pack.len() };
+                    let lone = inst.dungeons.get(&key).is_some_and(|d| d.is_the_rabbit(cleared_id));
+                    let by = match pack.first().filter(|_| lone) {
+                        Some(m) => {
+                            let players = party_players.len().saturating_sub(1) as f64;
+                            let each = balance.worldgen.delve_coop_boss_hp_per_player;
+                            let share = f64::from(m.max_hp) / (1.0 + each * players) * each;
+                            GrowBy::Health { boss: boss_cid.clone(), share: share.round() as i32 }
+                        }
+                        None => GrowBy::Bodies { pack: cleared_id.to_string(), met: pack.len() },
+                    };
                     grows = Some(CoopGrowth { counted: party_players.iter().cloned().collect(), by });
                 }
                 (pack, pay)
@@ -7657,6 +7730,9 @@ impl WorldActor {
         if inst.dungeons.get(&key).is_some_and(|d| d.name() == meld_proto::delves::FIRST) {
             battle_ref.watch_over(balance.worldgen.delve_rescue_hp, balance.worldgen.delve_rescue_foes_lose);
         }
+        if let Some(most) = inst.dungeons.get(&key).and_then(|d| d.def().grids.get(floor)?.crowd) {
+            battle_ref.crowd_at_most(most);
+        }
         let room = battle_ref.room().map(|r| r.key.to_string());
         let room_ms = battle_ref.room_ms();
         let slot = BattleSlot {
@@ -7684,7 +7760,8 @@ impl WorldActor {
                     if boss_is_undead { DungeonBossKind::Risen } else { DungeonBossKind::Champion }
                 }),
                 felled: enemies.iter().map(|m| (m.monster_kind.clone(), m.encounter_class.clone())).collect(),
-                slain: enemies.iter().map(bestiary_key).collect(),
+                // It got away.
+                slain: enemies.iter().filter(|m| !meld_world::RABBITS.contains(&m.monster_kind.as_str())).map(bestiary_key).collect(),
                 major: boss_kind.and_then(meld_proto::bosses::leaves_a_keepsake),
                 beaten: boss_kind.and_then(meld_proto::unlocks::boss_waited_on),
                 grows,
@@ -7743,9 +7820,15 @@ impl WorldActor {
     fn finish_dungeon_battle(&mut self, members: &[String], outcome: BattleOutcome, d: DungeonBattle) -> Vec<Outgoing> {
         match outcome {
             BattleOutcome::Victory => {
+                let chase = rabbit_chase(&self.balance);
                 if let Some(dj) = self.dungeons.get_mut(&d.key) {
+                    let at = members.iter().find_map(|p| Some(dj.occupant(p)?.pos));
                     // boss_dead(<id>) unlocks the vault; room_clear(<id>) opens the door.
                     for id in &d.cleared {
+                        if let Some(at) = at.filter(|_| dj.is_the_rabbit(id)) {
+                            dj.rabbit_got_away(at, &chase);
+                            continue;
+                        }
                         dj.activate(id);
                         dj.fell(id, now_ms());
                     }
@@ -15463,6 +15546,7 @@ impl WorldActor {
         out.extend(self.step_railway(now, dt));
         out.extend(self.step_cradle(now));
         out.extend(self.step_banquet(now));
+        out.extend(self.step_rabbits(now, dt));
         out.extend(self.step_delve_packs(now, dt));
 
         // **THE CLOCK, RARELY** (`FS-5`). Time of day and the weather phase are pure
@@ -21924,6 +22008,8 @@ mod delve_tests {
 
     fn descend_into(delve: &str) -> (WorldActor, u64) {
         let (mut w, rx) = super::shifting_lands_tests::world(1_000_000, 1);
+        // Which floors a run has is chance, and the rabbit's has none of what these look for.
+        Arc::make_mut(&mut w.balance).rabbit_run.in_the_underfold = 0.0;
         std::mem::forget(rx);
         w.run.add_party(vec![("p1".into(), "p1".into(), CharacterClass::Explorer, "r1".into())]);
         w.arena.add_avatar("p1".into(), 5.0);
@@ -23251,10 +23337,13 @@ mod delve_tests {
     #[test]
     fn beating_most_of_each_floor_keeps_the_party_level_with_it() {
         let (mut w, key) = descend();
-        let balance = w.balance.clone();
+        let usual = w.balance.clone();
+        let mut chased = (*usual).clone();
+        chased.rabbit_run.in_the_underfold = 1.0;
+        let chased = Arc::new(chased);
         let underfold = meld_dungeon_content::by_name("underfold").expect("the delve");
-        for seed in [7, 4242] {
-            w.dungeons.insert(key, instantiate_dungeon(&balance, underfold, key, seed, 0));
+        for (seed, balance) in [(7, &usual), (4242, &usual), (7, &chased), (4242, &chased), (11, &chased), (12, &chased), (13, &chased)] {
+            w.dungeons.insert(key, instantiate_dungeon(balance, underfold, key, seed, 0));
             let d = &w.dungeons[&key];
             let def = d.def();
             let mut run = w.run.run_mut("p1").expect("run").clone();
@@ -23262,7 +23351,7 @@ mod delve_tests {
             // Nobody is meant to be level with what is under the tenth.
             for (depth, first) in firsts.take(10).enumerate() {
                 for floor in def.floor_span(first) {
-                    clear_floor(d, &balance, floor, seed, 4, (7, 1.0), &mut run);
+                    clear_floor(d, balance, floor, seed, 4, (7, 1.0), &mut run);
                 }
                 let target = (depth as i32 + 1) * 10;
                 let reached = run.hero_level(0);
@@ -23441,8 +23530,22 @@ mod delve_tests {
             matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. } | ObjectKind::Boss { .. }))
         };
         let here = def.placements.iter().filter(|p| p.floor == floor).filter(fight).enumerate();
+        let mut pay = |foes: Vec<meld_world::MonsterSpawn>| {
+            let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
+            let pool = (pool as f64 * share).round() as i64;
+            let level = foes.iter().map(|m| m.level).max().expect("a foe");
+            for slot in 0..heroes {
+                let paid = meld_run::xp_after_level_gap(pool, level, run.hero_level(slot), balance);
+                run.award_hero_xp(slot, heroes, heroes, paid, balance);
+            }
+        };
         for (_, p) in here.filter(|(i, p)| i % 10 < in_ten || boss(&p.id)) {
-            let foes: Vec<meld_world::MonsterSpawn> = match def.objects.get(&p.id) {
+            if d.is_the_rabbit(&p.id) {
+                let at = d.distance_for_level(d.drawn_level(floor, &p.id, 0).expect("level"));
+                meld_world::RABBITS.iter().for_each(|k| pay(vec![meld_world::MonsterSpawn::at_depth(balance, "r".into(), k, at, seed)]));
+                continue;
+            }
+            pay(match def.objects.get(&p.id) {
                 Some(ObjectKind::Spawn { count, .. }) => (0..*count as usize)
                     .map(|i| {
                         let level = d.drawn_level(floor, &p.id, i).expect("level");
@@ -23455,14 +23558,7 @@ mod delve_tests {
                     vec![meld_world::MonsterSpawn::dungeon_boss(balance, "b".into(), biome, sprite, at, seed)]
                 }
                 _ => continue,
-            };
-            let pool = foes.iter().map(|m| m.xp_reward).sum::<i64>() * pct / 100;
-            let pool = (pool as f64 * share).round() as i64;
-            let level = foes.iter().map(|m| m.level).max().expect("a foe");
-            for slot in 0..heroes {
-                let paid = meld_run::xp_after_level_gap(pool, level, run.hero_level(slot), balance);
-                run.award_hero_xp(slot, heroes, heroes, paid, balance);
-            }
+            });
         }
     }
 
@@ -25087,6 +25183,120 @@ mod delve_tests {
         };
         assert!(foreseen(false));
         assert!(!foreseen(true));
+    }
+
+    fn down_the_warren() -> (WorldActor, u64) {
+        let (mut w, key) = descend_into("rabbit_run");
+        w.hero_hp.insert("p1".into(), vec![9_999]);
+        (w, key)
+    }
+
+    /// p1 runs after the rabbit until a fight starts, round every corner.
+    fn run_it_down(w: &mut WorldActor, key: u64, now: &mut u64) {
+        let from = *now;
+        while w.battles.is_empty() {
+            assert!(*now - from < 1_500, "it was never caught");
+            w.battle_immune_until.clear();
+            w.reading_results.clear();
+            let d = &w.dungeons[&key];
+            let (at, it) = (d.occupant("p1").unwrap().pos, d.rabbit().unwrap().pos());
+            let cell = |p: &Position| (p.x as usize, p.y as usize);
+            let mut steps = HashMap::from([(cell(&it), 0)]);
+            let mut edge = std::collections::VecDeque::from([cell(&it)]);
+            while let Some(c) = edge.pop_front().filter(|_| !steps.contains_key(&cell(&at))) {
+                for n in [(c.0 + 1, c.1), (c.0 - 1, c.1), (c.0, c.1 + 1), (c.0, c.1 - 1)] {
+                    if !steps.contains_key(&n) && d.walkable(0, meld_dungeon_run::cell_center(n.0, n.1)) {
+                        steps.insert(n, steps[&c] + 1);
+                        edge.push_back(n);
+                    }
+                }
+            }
+            let (x, y) = cell(&at);
+            let to = [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+                .into_iter()
+                .filter(|c| steps.get(c) < steps.get(&(x, y)) && steps.contains_key(c))
+                .map(|c| meld_dungeon_run::cell_center(c.0, c.1))
+                .next()
+                .unwrap_or(it);
+            let away = at.distance_to(&to).max(0.01);
+            w.dungeons.get_mut(&key).unwrap().try_move("p1", (to.x - at.x) / away, (to.y - at.y) / away, away.min(0.55));
+            *now += 1;
+            let _ = w.step_rabbits(*now, 0.1);
+        }
+    }
+
+    fn foes(w: &WorldActor) -> Vec<(Option<String>, i32)> {
+        w.battles[0].battle.wire_combatants().1.into_iter().map(|f| (f.monster_kind, f.max_hp)).collect()
+    }
+
+    #[test]
+    fn the_rabbit_gets_away_four_times_and_the_fifth_it_is_the_hindmost() {
+        let (mut w, key) = down_the_warren();
+        let (id, boss) = w.dungeons[&key].rabbit().map(|r| (r.id.clone(), r.boss.clone())).expect("a rabbit");
+        let seen = |w: &WorldActor| w.dungeon_snapshot("p1", key, 0, 0).payload.get().to_string();
+        let win = |w: &mut WorldActor, bid: &str| {
+            let there = w.battles[0].dungeon.clone().expect("a dungeon fight");
+            w.handle_battle_end(bid, BattleOutcome::Victory);
+            w.finish_dungeon_battle(&["p1".into()], BattleOutcome::Victory, there);
+        };
+        let mut now = 0;
+        for lap in 0..meld_world::RABBITS.len() {
+            assert_eq!(w.floor_goal_of("p1", now, 100).unwrap().chase, Some(lap as u32));
+            run_it_down(&mut w, key, &mut now);
+            assert!(!seen(&w).contains("hindmost"), "what it is shows too soon");
+            let met = foes(&w);
+            assert_eq!((met.len(), met[0].0.as_deref()), (1, Some(meld_world::RABBITS[lap])));
+            let bid = w.battles[0].battle_id.clone();
+            let earned = |w: &WorldActor| (w.run.runs[0].hero_levels.clone(), w.run.runs[0].hero_xp.clone());
+            let had = earned(&w);
+            win(&mut w, &bid);
+            assert!(earned(&w) > had, "nothing for it");
+            assert!(!w.dungeons[&key].is_active(&id), "it only got away");
+            let (at, it) = (w.dungeons[&key].occupant("p1").unwrap().pos, w.dungeons[&key].rabbit().unwrap().pos());
+            assert!(it.x > at.x + 4.0, "it is ahead again: {it:?} from {at:?}");
+            assert!(!w.dungeons[&key].way_on_open("p1", 0));
+        }
+        run_it_down(&mut w, key, &mut now);
+        assert_eq!(foes(&w)[0].0.as_deref(), Some("The Hindmost"));
+        let bid = w.battles[0].battle_id.clone();
+        win(&mut w, &bid);
+        assert!(w.dungeons[&key].is_active(&boss) && w.dungeons[&key].is_active(&id));
+        assert!(w.dungeons[&key].way_on_open("p1", 0));
+        for _ in 0..50 {
+            now += 1;
+            w.battle_immune_until.clear();
+            w.reading_results.clear();
+            assert!(w.step_rabbits(now, 0.1).is_empty() && w.battles.is_empty(), "it is over");
+        }
+        assert!(!seen(&w).contains("rabbit:"), "and it is gone");
+    }
+
+    #[test]
+    fn a_rabbit_that_was_fled_from_goes_on_waiting_where_it_was() {
+        let (mut w, key) = down_the_warren();
+        let mut now = 0;
+        run_it_down(&mut w, key, &mut now);
+        let bid = w.battles[0].battle_id.clone();
+        w.handle_battle_end(&bid, BattleOutcome::Fled);
+        assert_eq!(w.dungeons[&key].rabbit().unwrap().escapes(), 0);
+        run_it_down(&mut w, key, &mut now);
+        assert_eq!(foes(&w)[0].0.as_deref(), Some(meld_world::RABBITS[0]));
+    }
+
+    #[test]
+    fn walking_up_to_the_last_chamber_wakes_nothing() {
+        let (mut w, key) = down_the_warren();
+        let boss = w.dungeons[&key].rabbit().unwrap().boss.clone();
+        let at = w.dungeons[&key].def().placements.iter().find(|p| p.id == boss).map(|p| (p.x, p.y)).unwrap();
+        w.dungeons.get_mut(&key).unwrap().set_pos("p1", 0, meld_dungeon_run::cell_center(at.0, at.1));
+        w.battle_immune_until.clear();
+        for now in 0..20 {
+            let _ = w.step_delve_packs(now, 0.1);
+            let _ = w.step_rabbits(now, 0.1);
+        }
+        assert!(w.battles.is_empty());
+        let seen = w.dungeon_snapshot("p1", key, 0, 0).payload.get().to_string();
+        assert!(!seen.contains("hindmost"), "{seen}");
     }
 
     #[test]

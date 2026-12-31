@@ -79,6 +79,8 @@ mod delve_grime; // DG-53: webs, growth, cracks and bones
 mod delve_arena; // DG-54: the room a fight in a delve happens in
 mod light_beams; // DG-61: rays round torches, and shafts through cracks overhead
 mod living_light; // DG-61: lamps that waver, and creatures that light themselves
+mod server; // which server the game plays on
+mod phone_keys; // a phone's keyboard: up for a tapped box, and read as the keys it stands for
 mod phone_screen; // a phone's short screen gets smaller units, so the menus fit
 mod portal_fx; // DG-53: exits, stairs, pads and dungeon doors, drawn as light
 mod delve_build; // DG-76: solid shapes cut from a tile sheet
@@ -104,6 +106,10 @@ mod overworld; // movement/camera, sprite reconciler, terrain, followers, minima
 mod ring_digits; // the HP number, printed onto the feet ring itself as forward decals
 mod hands; // `MELD_SHOT_CHANNEL`: press, type and look from a file, for testing menus
 mod offscreen; // `MELD_OFFSCREEN`: capture without a visible window
+mod mood; // DG-187: each kind of place tints the shadows and the lights of the picture
+mod finisher; // DG-185: the blow that ends a boss fight
+mod shatter; // DG-186: the map breaks like glass into a fight
+mod shine; // UX-46: Epic and Legendary gear catches the light
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
@@ -357,12 +363,13 @@ fn main() {
         return meld_client::embedded::serve_agent();
     }
     raise_open_file_limit();
-    // Self-contained build: boot the server in-process (in-memory DB, embedded
-    // balance) and set MELD_SERVER before we read it below. No-op in normal builds.
+    // Self-contained build: boot the server in-process (in-memory DB, embedded balance).
     #[cfg(feature = "own-server")]
-    meld_client::embedded::boot();
+    let boot: Option<fn() -> String> = Some(meld_client::embedded::boot);
+    #[cfg(not(feature = "own-server"))]
+    let boot: Option<fn() -> String> = None;
+    let server = server::Server::at_launch(boot);
 
-    let base = server_base();
     let mut app = App::new();
     // On iOS each frame is asked for by the one before it, and one lost request stopped the game
     // for good. This also wakes it on a timer.
@@ -449,7 +456,7 @@ fn main() {
         )
         // Size the GPU clustering index list before the first frame — see `ClusterCapacity`.
         .add_plugins(ClusterCapacity)
-        .add_plugins((offscreen::Offscreen, world_view::plugin, phone_screen::plugin))
+        .add_plugins((offscreen::Offscreen, world_view::plugin, phone_screen::plugin, phone_keys::plugin))
         .add_plugins((hands::Hands, contraptions::plugin, echo_fx::plugin, props::plugin))
         // ⚠️ ONLY BUTTONS TAKE THE POINTER. UI picking otherwise treats every node as a solid
         // wall, so a transparent full-screen root — an overlay, the storm flash — swallows
@@ -492,7 +499,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<boss_words::WordsMaterial>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<boss_scene::BossScene>::default())
         .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<ability_scene::AbilityScene>::default())
-        .add_plugins((soft_focus::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
+        .add_plugins((soft_focus::plugin, shine::plugin, shatter::plugin, finisher::plugin, living_light::plugin, light_beams::plugin, delve_floor::plugin))
         // The corner map's ground. A map is a GRID, and it was being drawn as one
         // absolutely-positioned UI node per cell, respawned every frame.
         .add_plugins(bevy_ecs_tilemap::TilemapPlugin)
@@ -515,7 +522,8 @@ fn main() {
         .init_resource::<hd2d::LookWatch>()
         .init_resource::<overworld::CamLift>()
         .init_resource::<minimap::MapView>()
-        .insert_non_send(NetRes(net::start(base)))
+        .insert_non_send(NetRes(net::start(server.base().unwrap_or_default())))
+        .insert_resource(server)
         // Demo and autoplay are mutually exclusive; demo skips networking.
         // `?city` connects via the autoplay path but parks in the hub (see CityIdle).
         .insert_resource(Autoplay((autoplay_flag() || city_idle_flag()) && !demo_flag()))
@@ -677,6 +685,7 @@ fn main() {
             (
                 join_field_click,
                 join_input,
+                join_server,
                 join_login_refresh,
                 join_board_refresh,
                 login_bg_play,
@@ -937,7 +946,7 @@ fn main() {
         // The first delve: its lessons, its first fight's explainer, and its stairs.
         .add_systems(
             Update,
-            (delve_coach::coach_the_delve, delve_coach::say_the_lesson, delve_coach::stair_ask_card).chain().run_if(in_state(Screen::Overworld)),
+            (delve_coach::close_the_lesson, delve_coach::coach_the_delve, delve_coach::say_the_lesson, delve_coach::stair_ask_card).chain().run_if(in_state(Screen::Overworld)),
         )
         .add_systems(OnEnter(Screen::Battle), delve_coach::explain_the_first_fight)
         .add_systems(OnExit(Screen::Battle), (delve_coach::put_the_explainer_away, guide::put_the_fight_lesson_away))
@@ -1201,7 +1210,7 @@ fn main() {
                     // then taken apart (`deaths`). Grouped as one element to
                     // stay under Bevy's 20-arg tuple cap, like the nesting above.
                     (
-                        (deaths::mock_deaths, deaths::mark_dying).chain().before(sync_battle_actors),
+                        (deaths::mock_deaths, deaths::mark_dying).chain().after(pump_net).before(sync_battle_actors),
                         deaths::come_apart
                             .after(sync_battle_actors)
                             .before(battle_camera)
@@ -1279,7 +1288,7 @@ fn main() {
                 mocks::mock_battle_opening,
                 mocks::mock_turn_recoil,
                 mocks::mock_room,
-                mocks::mock_ring_liquid,
+                (mocks::mock_ring_liquid, mocks::mock_split),
                 mocks::mock_resource,
                 mocks::mock_fading.before(battle_rings::drive_rings),
             )
@@ -2345,6 +2354,11 @@ impl BattleData {
     fn boss(&self) -> Option<&str> {
         let foes = self.combatants.iter().filter(|c| !c.is_player);
         foes.flat_map(|c| &c.statuses).find_map(|s| s.strip_prefix("boss:"))
+    }
+
+    /// Whether this was the rabbit, which is never killed (DG-200).
+    fn it_got_away(&self) -> bool {
+        self.combatants.iter().any(|c| !c.is_player && c.name.ends_with(" rabbit"))
     }
 
     fn ours(&self, id: &String) -> bool {

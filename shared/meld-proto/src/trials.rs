@@ -519,6 +519,19 @@ pub const TRIALS: &[Trial] = &[
         answered_text: "The plate is pushed away",
         missed_text: "The feast is never right",
     },
+    Trial {
+        boss: "hindmost",
+        opens: Opens::Every,
+        mode: Mode::Acts,
+        watch: Watch::Marked,
+        shell: true,
+        missed: Missed::HitsTheMarked,
+        bodies: None,
+        quick: false,
+        tell: "Everybody runs, and the last is {hero}",
+        answered_text: "It goes by over {hero}",
+        missed_text: "It has caught up with {hero}",
+    },
 ];
 
 /// In the order the boss reaches them.

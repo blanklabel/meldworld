@@ -3,6 +3,7 @@
 //! Extracted from `main.rs` during the module reorg.
 
 
+use crate::phone_keys::PHONE;
 use bevy::ui_widgets::Button;
 use bevy::ui::Pressed;
 use meld_client::glass;
@@ -10,6 +11,7 @@ use meld_client::glass;
 use meld_client::net::{self, ClientCmd};
 
 use super::*;
+use crate::server::Server;
 
 // ---------------------------------------------------------------- join -----
 
@@ -45,8 +47,8 @@ pub(crate) fn class_info(key: &str) -> &'static ClassInfo {
     CLASS_INFO.iter().find(|c| c.key == key).unwrap_or(&CLASS_INFO[0])
 }
 
-/// Which account-login field is being typed into: 0 = username, 1 = password, None =
-/// no field (so 1-4 / arrows still drive the class picker).
+/// Which account-login field is being typed into: 0 = username, 1 = password, 2 = server,
+/// None = no field (so 1-4 / arrows still drive the class picker).
 #[derive(Resource, Default)]
 pub(crate) struct LoginFocus(pub Option<u8>);
 
@@ -91,6 +93,12 @@ pub(crate) struct JoinPassField; // clickable password box
 #[derive(Component)]
 pub(crate) struct JoinPlayBtn; // the same as Enter, for a phone
 #[derive(Component)]
+pub(crate) struct JoinServerField;
+#[derive(Component)]
+pub(crate) struct JoinServerText;
+#[derive(Component)]
+pub(crate) struct JoinServerNote;
+#[derive(Component)]
 pub(crate) struct JoinUserText;
 #[derive(Component)]
 pub(crate) struct JoinPassText;
@@ -114,10 +122,17 @@ pub(crate) fn typed_char(key: KeyCode, shift: bool) -> Option<char> {
     Some(if shift && base.is_ascii_alphabetic() { base.to_ascii_uppercase() } else { base })
 }
 
-/// One labelled, clickable text field (username / password).
+/// Whether [`typed_char`] can write it. A phone may not put anything else in a password, or that
+/// account could never be signed in to from a computer.
+fn is_plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')
+}
+
+/// One labelled, clickable text field.
 fn field_box(
     parent: &mut ChildSpawnerCommands,
     label: &str,
+    width: f32,
     field_tag: impl Bundle,
     text_tag: impl Bundle,
 ) {
@@ -135,14 +150,15 @@ fn field_box(
                 TextColor(glass::DIM),
             ));
             r.spawn((
-                Button,
+                crate::phone_keys::TypingBox,
                 field_tag,
                 Node {
                     border_radius: BorderRadius::all(Val::Px(6.0)),
-                    width: Val::Px(180.0),
+                    width: Val::Px(width),
                     height: Val::Px(30.0),
                     align_items: AlignItems::Center,
                     padding: UiRect::horizontal(Val::Px(8.0)),
+                    overflow: Overflow::clip(),
                     ..default()
                 },
                 glass::Skin::Slot.node(),
@@ -164,12 +180,17 @@ pub(crate) fn join_ui(
     assets: Res<AssetServer>,
     mut bg: ResMut<LoginBg>,
     mut login: ResMut<LoginFocus>,
+    mut session: ResMut<Session>,
+    server: Res<Server>,
 ) {
     bg.load(&assets);
 
+    if session.username.is_empty() {
+        session.username = server.last_name().to_string();
+    }
     // A field is focused up front, so the first thing a player types lands in the
     // username instead of being swallowed (they should not have to find the click).
-    login.0 = Some(0);
+    login.0 = Some(u8::from(!session.username.is_empty()));
 
     commands
         .spawn((
@@ -200,11 +221,13 @@ pub(crate) fn join_ui(
                     ..default()
                 })
                 .with_children(|row| {
-                    field_box(row, "Username", JoinUserField, JoinUserText);
-                    field_box(row, "Password", JoinPassField, JoinPassText);
+                    field_box(row, "Username", 180.0, JoinUserField, JoinUserText);
+                    field_box(row, "Password", 180.0, JoinPassField, JoinPassText);
                 });
+                field_box(p, "Server", 380.0, JoinServerField, JoinServerText);
+                p.spawn((JoinServerNote, glass::text("", 14.0, glass::DIM)));
                 p.spawn((Button, JoinPlayBtn, glass::chip(true)))
-                    .with_child(glass::text("Play  [Enter]", 18.0, glass::TITLE));
+                    .with_child(glass::text(if PHONE { "Play" } else { "Play  [Enter]" }, 18.0, glass::TITLE));
                 p.spawn(glass::text("A new name makes a new account. 8+ characters for the password.", 14.0, glass::DIM));
 
                 // The season's Vanguard Board. The party used to be built here, but this
@@ -218,7 +241,7 @@ pub(crate) fn join_ui(
                     Node { margin: UiRect::top(Val::Px(12.0)), ..default() },
                 ));
                 p.spawn(glass::paper(Val::Percent(100.0))).with_children(|d| {
-                    d.spawn((JoinBoardText, glass::text("reading the board...", 14.0, glass::INK)));
+                    d.spawn((JoinBoardText, glass::text(BOARD_WAIT, 14.0, glass::INK)));
                 });
 
                 p.spawn((
@@ -327,36 +350,47 @@ pub(crate) struct LoginKeys<'a> {
     pub backspace: bool,
     pub shift: bool,
     pub typed: &'a [KeyCode],
+    /// A phone writes letters rather than pressing keys, so all three boxes take what it wrote.
+    pub phone: bool,
+    /// What the keys wrote on this player's own keyboard, for the server's address: where `:` and
+    /// `/` are is different in every country.
+    pub written: &'a str,
 }
 
 /// The longest an account name or password may be typed to.
 const LOGIN_FIELD_MAX: usize = 24;
+const SERVER_FIELD_MAX: usize = 80;
 
 /// Apply one frame of the login keyboard to the focused field. Split out of
 /// [`join_input`] so the typing rules can be tested without a window.
 pub(crate) fn edit_login_field(
     focus: &mut Option<u8>,
     keys: LoginKeys,
-    username: &mut String,
-    password: &mut String,
+    fields: [&mut String; 3],
 ) {
     // TAB is the keyboard's only way INTO the fields, so it has to work from an
     // unfocused screen too — otherwise the login is unusable without a mouse.
     if keys.tab {
-        *focus = Some(1 - focus.unwrap_or(1));
+        *focus = Some(focus.map_or(0, |f| (f + 1) % 3));
         return;
     }
     let Some(f) = *focus else { return };
-    let field = if f == 0 { username } else { password };
+    let max = if f == 2 { SERVER_FIELD_MAX } else { LOGIN_FIELD_MAX };
+    let Some(field) = fields.into_iter().nth(usize::from(f)) else { return };
     if keys.backspace {
         field.pop();
         return;
     }
-    for key in keys.typed {
-        if let Some(c) = typed_char(*key, keys.shift) {
-            if field.chars().count() < LOGIN_FIELD_MAX {
-                field.push(c);
-            }
+    let typed: String = if f == 2 {
+        keys.written.chars().filter(char::is_ascii_graphic).collect()
+    } else if keys.phone {
+        keys.written.chars().filter(|c| is_plain(*c)).collect()
+    } else {
+        keys.typed.iter().filter_map(|key| typed_char(*key, keys.shift)).collect()
+    };
+    for c in typed.chars() {
+        if field.chars().count() < max {
+            field.push(c);
         }
     }
 }
@@ -367,13 +401,22 @@ pub(crate) fn edit_login_field(
 pub(crate) fn join_field_click(
     user: Query<(), (With<JoinUserField>, Added<Pressed>)>,
     pass: Query<(), (With<JoinPassField>, Added<Pressed>)>,
+    server: Query<(), (With<JoinServerField>, Added<Pressed>)>,
     mut login: ResMut<LoginFocus>,
+    mut session: ResMut<Session>,
 ) {
+    if user.is_empty() && pass.is_empty() && server.is_empty() {
+        return;
+    }
+    session.status.clear();
     if !user.is_empty() {
         login.0 = Some(0);
     }
     if !pass.is_empty() {
         login.0 = Some(1);
+    }
+    if !server.is_empty() {
+        login.0 = Some(2);
     }
 }
 
@@ -435,10 +478,8 @@ pub(crate) fn join_board_refresh(
     **b = body;
 }
 
-/// A self-contained build forgets every account when it closes, so two blank boxes are enough
-/// to play. A phone has no way to fill them in yet.
-fn plays_as_guest(session: &Session) -> bool {
-    cfg!(feature = "own-server") && session.username.trim().is_empty() && session.password.is_empty()
+fn plays_as_guest(session: &Session, server: &Server) -> bool {
+    server.takes_guests() && session.username.trim().is_empty() && session.password.is_empty()
 }
 
 /// Join-screen keyboard. Autoplay auto-connects as a guest. Otherwise: when a login
@@ -448,15 +489,18 @@ fn plays_as_guest(session: &Session) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn join_input(
     keys: Res<ButtonInput<KeyCode>>,
+    mut pressed: MessageReader<bevy::input::keyboard::KeyboardInput>,
     net: NonSend<NetRes>,
     autoplay: Res<Autoplay>,
     play: Query<(), (With<JoinPlayBtn>, Added<Pressed>)>,
     mut session: ResMut<Session>,
     mut login: ResMut<LoginFocus>,
+    mut server: ResMut<Server>,
     mut status_q: Query<&mut Text, With<StatusText>>,
 ) {
     let go = keys.just_pressed(KeyCode::Enter) || !play.is_empty();
-    if !session.connecting && (autoplay.0 || (go && plays_as_guest(&session))) {
+    if !session.connecting && (autoplay.0 || (go && server.base().is_some() && plays_as_guest(&session, &server))) {
+        go_to(&mut server, &net, "");
         session.connecting = true;
         session.username = std::env::var("MELD_NAME")
             .unwrap_or_else(|_| format!("guest{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
@@ -470,6 +514,16 @@ pub(crate) fn join_input(
 
     if !session.connecting {
         let s = &mut *session;
+        let mut address = server.typed.clone();
+        let shortcut = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
+        let written: String = pressed
+            .read()
+            .filter(|ev| ev.state.is_pressed() && !shortcut)
+            .filter_map(|ev| match &ev.logical_key {
+                bevy::input::keyboard::Key::Character(c) => Some(c.as_str()),
+                _ => None,
+            })
+            .collect();
         edit_login_field(
             &mut login.0,
             LoginKeys {
@@ -477,10 +531,17 @@ pub(crate) fn join_input(
                 backspace: keys.just_pressed(KeyCode::Backspace),
                 shift: keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
                 typed: &keys.get_just_pressed().copied().collect::<Vec<_>>(),
+                phone: PHONE,
+                written: &written,
             },
-            &mut s.username,
-            &mut s.password,
+            [&mut s.username, &mut s.password, &mut address],
         );
+        if address != server.typed {
+            server.typed = address;
+        }
+        if PHONE && login.0.is_some_and(|f| f < 2) && !written.chars().all(is_plain) {
+            session.status = "Only letters, numbers and - _ . can go in here.".to_string();
+        }
 
         // ENTER = log in & play. Co-op is NOT startable here: a lobby wants a party,
         // and the party is assembled in town, so starting one from the login screen
@@ -488,7 +549,10 @@ pub(crate) fn join_input(
         // one way in.
         if go {
             let user = session.username.trim().to_string();
-            if user.is_empty() {
+            if server.base().is_none() {
+                session.status = "That is not a server address.".to_string();
+                login.0 = Some(2);
+            } else if user.is_empty() {
                 session.status = "Enter a username to log in.".to_string();
             } else if session.password.is_empty() {
                 session.status = "Enter a password.".to_string();
@@ -498,6 +562,7 @@ pub(crate) fn join_input(
                 session.coop = false;
                 session.status = "logging in...".to_string();
                 let password = session.password.clone();
+                go_to(&mut server, &net, &user);
                 net.0.send(ClientCmd::Connect { username: user, password });
             }
         }
@@ -508,7 +573,35 @@ pub(crate) fn join_input(
     }
 }
 
+fn go_to(server: &mut Server, net: &NetRes, name: &str) {
+    if let Some(base) = server.base() {
+        net.0.use_server(base);
+        server.remember(name);
+    }
+}
 
+/// Once the player is done with the Server box, show that server's board in place of the last one's.
+pub(crate) fn join_server(
+    server: Res<Server>,
+    login: Res<LoginFocus>,
+    session: Res<Session>,
+    net: NonSend<NetRes>,
+    mut board: ResMut<VanguardBoardData>,
+    mut body_q: Query<&mut Text, With<JoinBoardText>>,
+) {
+    if login.0 == Some(2) || session.connecting {
+        return;
+    }
+    let Some(base) = server.base().filter(|b| *b != net.0.base()) else { return };
+    net.0.use_server(base);
+    *board = VanguardBoardData::default();
+    if let Ok(mut t) = body_q.single_mut() {
+        **t = BOARD_WAIT.to_string();
+    }
+    net.0.fetch_delve_boards();
+}
+
+const BOARD_WAIT: &str = "reading the board...";
 
 /// Render the account login fields: username as typed, password masked, a caret on
 /// the focused field, and brass round it.
@@ -517,9 +610,16 @@ pub(crate) fn join_login_refresh(
     time: Res<Time>,
     session: Res<Session>,
     login: Res<LoginFocus>,
-    mut user_text: Query<&mut Text, (With<JoinUserText>, Without<JoinPassText>)>,
-    mut pass_text: Query<&mut Text, (With<JoinPassText>, Without<JoinUserText>)>,
-    mut boxes: Query<(&mut ImageNode, Has<JoinPassField>), Or<(With<JoinUserField>, With<JoinPassField>)>>,
+    server: Res<Server>,
+    phone: Res<crate::phone_keys::PhoneKeys>,
+    mut user_text: Query<&mut Text, (With<JoinUserText>, Without<JoinPassText>, Without<JoinServerText>)>,
+    mut pass_text: Query<&mut Text, (With<JoinPassText>, Without<JoinUserText>, Without<JoinServerText>)>,
+    mut server_text: Query<(&mut Text, &mut TextColor), (With<JoinServerText>, Without<JoinServerNote>)>,
+    mut note: Query<(&mut Text, &mut TextColor), (With<JoinServerNote>, Without<JoinUserText>, Without<JoinPassText>)>,
+    mut boxes: Query<
+        (&mut ImageNode, Has<JoinPassField>, Has<JoinServerField>),
+        Or<(With<JoinUserField>, With<JoinPassField>, With<JoinServerField>)>,
+    >,
 ) {
     // One caret for every typable box in the game (`glass::caret`), so a field that can be
     // typed into is recognisable as one wherever you meet it.
@@ -531,8 +631,21 @@ pub(crate) fn join_login_refresh(
         let masked: String = "\u{2022}".repeat(session.password.chars().count());
         **t = format!("{masked}{}", glass::caret(now, login.0 == Some(1)));
     }
-    for (mut skin, password) in &mut boxes {
-        let typing = login.0 == Some(u8::from(password));
+    if let Ok((mut t, mut color)) = server_text.single_mut() {
+        let typing = login.0 == Some(2);
+        let blank = server.typed.is_empty() && !typing;
+        **t = if blank { if PHONE { "this phone" } else { "this computer" }.to_string() } else { format!("{}{}", server.typed, glass::caret(now, typing)) };
+        color.0 = if blank { glass::DIM } else { glass::TEXT };
+    }
+    if let Ok((mut t, mut color)) = note.single_mut() {
+        // The panel's last line is under a phone's keyboard, so what it says is said here.
+        let hidden = phone.up && !session.status.is_empty();
+        let (words, warning) = if hidden { (session.status.as_str(), true) } else { server.note() };
+        **t = words.to_string();
+        color.0 = if warning { glass::WARN } else { glass::DIM };
+    }
+    for (mut skin, password, server) in &mut boxes {
+        let typing = login.0 == Some(if server { 2 } else { u8::from(password) });
         let want = if typing { glass::Skin::SlotOn } else { glass::Skin::Slot }.node();
         if skin.image != want.image {
             *skin = want;
@@ -1071,7 +1184,7 @@ pub(crate) fn lobby_input(
         net.0.send(ClientCmd::LobbyWatch { watching: !watching });
     }
     if keys.just_pressed(KeyCode::KeyA) {
-        lobby.invite_agent(watching, time.elapsed_secs_f64());
+        lobby.invite_agent(&net.0.base(), watching, time.elapsed_secs_f64());
     }
     if keys.just_pressed(KeyCode::KeyR) && !watching {
         let want = !lobby.my_ready;
@@ -1263,7 +1376,7 @@ pub(crate) fn render_lobby(
                     r.spawn(glass::text("Invite", 18.0, glass::TEXT));
                     let skin = if lobby.naming { glass::Skin::SlotOn } else { glass::Skin::Slot };
                     r.spawn((
-                        Button,
+                        crate::phone_keys::TypingBox,
                         LobbyInvite(false),
                         Node { width: Val::Px(300.0), height: Val::Px(40.0), align_items: AlignItems::Center, padding: UiRect::horizontal(Val::Px(12.0)), ..default() },
                         skin.node(),
@@ -1307,7 +1420,7 @@ pub(crate) fn render_lobby(
                 r.spawn((Node { width: Val::Px(150.0), ..default() }, glass::text(name, 18.0, glass::TEXT)));
                 let skin = if typing { glass::Skin::SlotOn } else { glass::Skin::Slot };
                 r.spawn((
-                    Button,
+                    crate::phone_keys::TypingBox,
                     LobbyField(seed),
                     Node { width: Val::Px(260.0), height: Val::Px(40.0), align_items: AlignItems::Center, padding: UiRect::horizontal(Val::Px(12.0)), ..default() },
                     skin.node(),
@@ -1411,7 +1524,7 @@ pub(crate) fn lobby_buttons(
             }
             LobbyAct::InviteAgent => {
                 let watching = lobby.watching(&session.player_id);
-                lobby.invite_agent(watching, time.elapsed_secs_f64());
+                lobby.invite_agent(&net.0.base(), watching, time.elapsed_secs_f64());
             }
             LobbyAct::Start => {
                 if lobby.host == session.player_id {
@@ -1612,11 +1725,31 @@ pub(crate) fn ended_buttons(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn play_with_both_boxes_empty_is_a_guest_only_when_the_server_is_inside() {
+    fn a_name_with_no_password_is_a_mistake_and_not_a_guest() {
+        let server = Server::inside_for_tests();
         let mut session = Session::default();
-        assert_eq!(plays_as_guest(&session), cfg!(feature = "own-server"));
+        assert!(plays_as_guest(&session, &server));
         session.username = "someone".into();
-        assert!(!plays_as_guest(&session), "a name with no password is a mistake to point out");
+        assert!(!plays_as_guest(&session, &server));
+    }
+
+    #[test]
+    fn the_server_box_takes_what_the_keyboard_wrote_and_the_others_do_not() {
+        let (mut u, mut s) = (String::new(), String::new());
+        for at in [0, 2] {
+            let colon_on_a_german_keyboard = LoginKeys { shift: true, written: ": é", ..keys(&[KeyCode::Period]) };
+            edit_login_field(&mut Some(at), colon_on_a_german_keyboard, [&mut u, &mut String::new(), &mut s]);
+        }
+        assert_eq!((u.as_str(), s.as_str()), (".", ":"));
+    }
+
+    #[test]
+    fn a_phone_writes_into_every_box_and_a_password_only_what_a_computer_can_type_too() {
+        let (mut u, mut p, mut s) = (String::new(), String::new(), String::new());
+        for (at, written) in [(0, "Ember_1"), (1, "Pass!word é9"), (2, "play.example:80")] {
+            edit_login_field(&mut Some(at), LoginKeys { phone: true, written, ..keys(&[]) }, [&mut u, &mut p, &mut s]);
+        }
+        assert_eq!((u.as_str(), p.as_str(), s.as_str()), ("Ember_1", "Password9", "play.example:80"));
     }
 
     #[test]
@@ -1819,30 +1952,32 @@ mod tests {
     }
 
     fn keys(typed: &[KeyCode]) -> LoginKeys<'_> {
-        LoginKeys { tab: false, backspace: false, shift: false, typed }
+        LoginKeys { tab: false, backspace: false, shift: false, typed, phone: false, written: "" }
     }
 
     #[test]
     fn tab_reaches_the_fields_from_an_unfocused_screen() {
         let mut focus = None;
         let (mut u, mut p) = (String::new(), String::new());
-        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, &mut u, &mut p);
+        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, [&mut u, &mut p, &mut String::new()]);
         assert_eq!(focus, Some(0), "TAB with nothing focused must land on the username");
-        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, &mut u, &mut p);
+        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, [&mut u, &mut p, &mut String::new()]);
         assert_eq!(focus, Some(1), "TAB again crosses to the password");
-        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, &mut u, &mut p);
-        assert_eq!(focus, Some(0), "and back — the two fields cycle");
+        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, [&mut u, &mut p, &mut String::new()]);
+        assert_eq!(focus, Some(2), "then to the server");
+        edit_login_field(&mut focus, LoginKeys { tab: true, ..keys(&[]) }, [&mut u, &mut p, &mut String::new()]);
+        assert_eq!(focus, Some(0), "and back round");
     }
 
     #[test]
     fn typing_lands_in_the_focused_field_only() {
         let mut focus = Some(0);
         let (mut u, mut p) = (String::new(), String::new());
-        edit_login_field(&mut focus, keys(&[KeyCode::KeyA, KeyCode::KeyB]), &mut u, &mut p);
+        edit_login_field(&mut focus, keys(&[KeyCode::KeyA, KeyCode::KeyB]), [&mut u, &mut p, &mut String::new()]);
         assert_eq!((u.as_str(), p.as_str()), ("ab", ""));
 
         focus = Some(1);
-        edit_login_field(&mut focus, keys(&[KeyCode::Digit7]), &mut u, &mut p);
+        edit_login_field(&mut focus, keys(&[KeyCode::Digit7]), [&mut u, &mut p, &mut String::new()]);
         assert_eq!((u.as_str(), p.as_str()), ("ab", "7"));
     }
 
@@ -1853,12 +1988,11 @@ mod tests {
         edit_login_field(
             &mut focus,
             LoginKeys { shift: true, ..keys(&[KeyCode::KeyD]) },
-            &mut u,
-            &mut p,
+            [&mut u, &mut p, &mut String::new()],
         );
-        edit_login_field(&mut focus, keys(&[KeyCode::KeyO]), &mut u, &mut p);
+        edit_login_field(&mut focus, keys(&[KeyCode::KeyO]), [&mut u, &mut p, &mut String::new()]);
         assert_eq!(u, "Do");
-        edit_login_field(&mut focus, LoginKeys { backspace: true, ..keys(&[]) }, &mut u, &mut p);
+        edit_login_field(&mut focus, LoginKeys { backspace: true, ..keys(&[]) }, [&mut u, &mut p, &mut String::new()]);
         assert_eq!(u, "D");
         assert!(p.is_empty(), "backspace must not reach across fields");
     }
@@ -1867,7 +2001,7 @@ mod tests {
     fn a_field_stops_growing_at_its_cap() {
         let mut focus = Some(0);
         let (mut u, mut p) = ("x".repeat(LOGIN_FIELD_MAX), String::new());
-        edit_login_field(&mut focus, keys(&[KeyCode::KeyA]), &mut u, &mut p);
+        edit_login_field(&mut focus, keys(&[KeyCode::KeyA]), [&mut u, &mut p, &mut String::new()]);
         assert_eq!(u.chars().count(), LOGIN_FIELD_MAX);
     }
 
@@ -1875,7 +2009,7 @@ mod tests {
     fn an_unfocused_screen_swallows_typing() {
         let mut focus = None;
         let (mut u, mut p) = (String::new(), String::new());
-        edit_login_field(&mut focus, keys(&[KeyCode::KeyA]), &mut u, &mut p);
+        edit_login_field(&mut focus, keys(&[KeyCode::KeyA]), [&mut u, &mut p, &mut String::new()]);
         assert!(u.is_empty() && p.is_empty());
         assert_eq!(focus, None, "which is why join_ui focuses a field up front");
     }
