@@ -9,6 +9,7 @@
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::type_complexity)]
 
+pub mod dyes;
 pub mod glass;
 pub mod glow;
 pub mod hd2d;

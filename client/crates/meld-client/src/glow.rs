@@ -65,20 +65,11 @@ pub fn glow_of(art: &str) -> Option<&'static Glow> {
 
 impl Glow {
     fn burns(&self, rgb: [u8; 3]) -> bool {
-        let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
-        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
-        let span = most - least;
-        if most < self.least_val || span <= 0.0 || span / most < self.least_sat {
+        let [h, sat, val] = crate::dyes::hsv(rgb);
+        if val < self.least_val || sat <= 0.0 || sat < self.least_sat {
             return false;
         }
-        let sixth = if most == r {
-            ((g - b) / span).rem_euclid(6.0)
-        } else if most == g {
-            (b - r) / span + 2.0
-        } else {
-            (r - g) / span + 4.0
-        };
-        let (h, (lo, hi)) = (sixth * 60.0, self.hue);
+        let (lo, hi) = self.hue;
         if lo <= hi { (lo..=hi).contains(&h) } else { h >= lo || h <= hi }
     }
 

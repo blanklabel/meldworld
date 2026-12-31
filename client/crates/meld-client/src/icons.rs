@@ -7,6 +7,7 @@
 use bevy::prelude::*;
 
 use meld_client::glass;
+use meld_proto::styles::HeroLook;
 use crate::world_render::{WorldAssets, PROP_KEYS};
 use meld_client::net::GearLine;
 
@@ -36,6 +37,8 @@ pub(crate) fn sprite_key(kind: &str) -> Option<String> {
 pub(crate) enum Art {
     Item(String),
     Class(String),
+    /// One of the player's own heroes: their class, in what they wear.
+    Hero(String, HeroLook),
     Creature(String),
     Boss(String),
     Npc(&'static str),
@@ -51,6 +54,7 @@ impl Art {
         let figure = wa.and_then(|w| match self {
             Art::Item(_) | Art::Flag(_) => None,
             Art::Class(k) => Some(w.class_portrait(k)),
+            Art::Hero(k, look) => Some(w.hero_portrait(k, look)),
             Art::Creature(k) => w.creature_frames(k, crate::world_render::Rank::Leader, None).map(south),
             Art::Boss(k) => w.boss_frames(k).map(south),
             Art::Npc(k) => w.npc_frames(k).map(south),

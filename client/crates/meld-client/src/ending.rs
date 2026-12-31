@@ -59,6 +59,7 @@ pub(crate) fn ending_ui(
     mut commands: Commands,
     end: Res<EndInfo>,
     roster: Res<PartyRoster>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     wa: Option<Res<WorldAssets>>,
     mut clock: ResMut<EndingClock>,
 ) {
@@ -164,7 +165,7 @@ pub(crate) fn ending_ui(
                 Node { column_gap: Val::Px(26.0), align_items: AlignItems::FlexEnd, ..default() },
             ))
             .with_children(|row| {
-                for h in &roster.heroes {
+                for (slot, h) in roster.heroes.iter().enumerate() {
                     row.spawn(Node {
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
@@ -172,7 +173,7 @@ pub(crate) fn ending_ui(
                         ..default()
                     })
                     .with_children(|c| {
-                        crate::icons::Art::Class(h.class_key.clone()).draw(c, wa.as_deref(), 132.0);
+                        worn.hero(&h.class_key, slot).draw(c, wa.as_deref(), 132.0);
                         c.spawn(glass::text(h.name.clone(), 16.0, glass::TEXT));
                     });
                 }

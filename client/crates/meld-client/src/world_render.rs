@@ -16,7 +16,9 @@ use bevy::shader::ShaderRef;
 pub(crate) const SEA_DEPTH: f32 = 7.0;
 
 
+use meld_client::dyes::Dyed;
 use meld_client::hd2d::{self, CharacterFrames};
+use meld_proto::styles::HeroLook;
 
 use super::*;
 
@@ -1020,6 +1022,7 @@ pub(crate) struct WorldAssets {
     /// A future attempt has to solve the borrow problem (an arena/`Arc<CharacterFrames>`, so
     /// a hit is a pointer copy) AND find a screen that does not want the whole roster.
     pub(crate) class_chars: HashMap<String, CharacterFrames>,
+    vat: meld_client::dyes::DyeVat,
     /// Boss/elite encounter sprites (PixelLab, `bosses/<key>/`), keyed by boss id
     /// (`gloamhound`, `ironmaw`, …). Each has `walk` + `attack` + its ability clips
     /// (see [`boss_keys`]). Look up via [`Self::boss_frames`]. Used by scripted
@@ -1214,6 +1217,15 @@ impl WorldAssets {
             .expect("explorer class sprite always loaded")
     }
 
+    /// A class in the colors one hero of it wears.
+    pub(crate) fn hero_frames(&self, class: &str, look: &HeroLook) -> CharacterFrames {
+        CharacterFrames { dyed: Dyed::of(class, look), ..self.class_frames(class).clone() }
+    }
+
+    pub(crate) fn hero_portrait(&self, class: &str, look: &HeroLook) -> Handle<Image> {
+        self.vat.of(&self.class_frames(class).idle[0], Dyed::of(class, look))
+    }
+
     /// A class's standing portrait — the ONE frame every menu, roster row and party card
     /// wants. A borrow away from the map, so asking for it costs a single handle clone.
     pub(crate) fn class_portrait(&self, class: &str) -> Handle<Image> {
@@ -1257,6 +1269,7 @@ pub(crate) fn setup(
     mut sky_mats: ResMut<Assets<SkyDome>>,
     assets: Res<AssetServer>,
     images: Res<Assets<Image>>,
+    vat: Res<meld_client::dyes::DyeVat>,
     look: Res<hd2d::Look>,
 ) {
     hd2d::seed_look_file(&look);
@@ -1410,6 +1423,7 @@ pub(crate) fn setup(
 
     commands.insert_resource(WorldAssets {
         class_chars,
+        vat: vat.clone(),
         creature_chars: RwLock::new(HashMap::new()),
         npc_chars: RwLock::new(npc_chars),
         boss_chars: RwLock::new(HashMap::new()),

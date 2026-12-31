@@ -359,7 +359,7 @@ impl WorldActor {
             (o.hp, o.heroes) = (o.hp + full, o.heroes + 1);
         }
         let (mut allies, _) = b.battle.wire_combatants();
-        inject_hero_names(&b.player_combatants.clone(), &self.hero_names, &mut allies);
+        dress_heroes(&b.player_combatants.clone(), &self.hero_names, &self.looks, &mut allies);
         allies.retain(|c| c.combatant_id == cid);
         let joined = wb::PartyJoined {
             battle_id: battle_id.clone(),

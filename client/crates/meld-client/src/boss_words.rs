@@ -2392,6 +2392,7 @@ fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::Charac
         walk: std::array::from_fn(|_| Vec::new()),
         clips: HashMap::new(),
         glow: None,
+        dyed: None,
     }
 }
 

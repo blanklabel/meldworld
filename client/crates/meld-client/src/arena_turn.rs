@@ -229,7 +229,7 @@ mod tests {
             .insert_resource(Stood([("a".to_string(), Vec3::new(7.0, 0.0, -4.5))].into()))
             .add_systems(Update, walk_to_places);
         let still: [Handle<Image>; 8] = Default::default();
-        let frames = crate::hd2d::CharacterFrames { idle: still, walk: Default::default(), clips: Default::default(), glow: None };
+        let frames = crate::hd2d::CharacterFrames { idle: still, walk: Default::default(), clips: Default::default(), glow: None, dyed: None };
         let home = Vec3::new(1.0, 0.0, -4.5);
         let mut sprite = CharSprite::new(frames, Handle::default(), home);
         sprite.locked = Some(Vec2::Y);

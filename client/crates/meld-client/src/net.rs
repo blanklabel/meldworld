@@ -317,6 +317,7 @@ pub struct Traveller {
     pub name: String,
     pub flag: Option<meld_proto::flags::Flag>,
     pub class: String,
+    pub look: meld_proto::styles::HeroLook,
 }
 
 /// What a class perk reads off an entity in a delve, beyond what anyone can see (CL-4).
@@ -3101,11 +3102,12 @@ impl Inner {
                     && e.avatar_state.as_deref() == Some("in_battle");
                 let is_mob = matches!(kind, EntityKind::Monster);
                 let flag = e.player_flag;
+                let look = e.player_look.unwrap_or_default();
                 let player = e
                     .player_name
                     .zip(e.player_class)
                     .filter(|_| matches!(kind, EntityKind::Player))
-                    .map(|(name, class)| Traveller { name, flag, class });
+                    .map(|(name, class)| Traveller { name, flag, class, look });
                 EntityView {
                     id: e.entity_id,
                     x: e.position.x,
@@ -5273,7 +5275,8 @@ mod run_loot_tests {
         let mut inner = net.0.borrow_mut();
         let row = |id: &str, state: &str| {
             json!({ "entity_id": id, "position": { "x": 1.0, "y": 2.0 }, "velocity": { "x": 0.0, "y": 0.0 },
-                    "avatar_state": state, "player_name": "Ember", "player_flag": ember, "player_class": "phoenix_guard" })
+                    "avatar_state": state, "player_name": "Ember", "player_flag": ember, "player_class": "phoenix_guard",
+                    "player_look": { "colors": "ice_cave", "skin": "deep" } })
         };
         inner.handle_text(&envelope(
             "world.snapshot",
@@ -5281,7 +5284,8 @@ mod run_loot_tests {
         ));
         let Some(ServerMsg::Snapshot { entities, .. }) = inner.out.back() else { panic!("no snapshot") };
         assert!(entities[0].battling);
-        assert_eq!(entities[0].player, Some(Traveller { name: "Ember".into(), flag: Some(ember), class: "phoenix_guard".into() }));
+        let look = meld_proto::styles::HeroLook { colors: "ice_cave".into(), skin: "deep".into() };
+        assert_eq!(entities[0].player, Some(Traveller { name: "Ember".into(), flag: Some(ember), class: "phoenix_guard".into(), look }));
         assert_eq!(entities[1].player, None);
     }
 

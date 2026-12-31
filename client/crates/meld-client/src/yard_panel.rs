@@ -79,6 +79,7 @@ pub(crate) fn fill_party_panel(
     session: Res<Session>,
     rename: Res<HeroRename>,
     hero_names: Res<AccountHeroNames>,
+    worn: Res<crate::wardrobe::Wardrobe>,
     loadouts: Res<LoadoutData>,
     wa: Option<Res<WorldAssets>>,
     sides: Query<(Entity, &YardSide)>,
@@ -103,7 +104,7 @@ pub(crate) fn fill_party_panel(
             YardSide::Party => glass::redraw_key(&(
                 art,
                 (&unlocks.owned, unlocks.party_slots, &session.party, session.party_cursor),
-                (rename.slot, &hero_names.names),
+                (rename.slot, &hero_names.names, &worn.0.heroes),
             )),
             YardSide::Class => glass::redraw_key(&(art, focus)),
         };
@@ -112,7 +113,7 @@ pub(crate) fn fill_party_panel(
         }
         commands.entity(e).despawn_children().with_children(|col| match side {
             YardSide::Saved => saved_side(col, &loadouts, wa.as_deref()),
-            YardSide::Party => party_side(col, &unlocks, &session, &hero_names, wa.as_deref()),
+            YardSide::Party => party_side(col, &unlocks, &session, &hero_names, &worn, wa.as_deref()),
             YardSide::Class => class_side(col, class_info(focus), wa.as_deref()),
         });
     }
@@ -164,6 +165,7 @@ fn party_side(
     unlocks: &UnlocksRes,
     session: &Session,
     hero_names: &AccountHeroNames,
+    worn: &crate::wardrobe::Wardrobe,
     wa: Option<&WorldAssets>,
 ) {
     let slots = (unlocks.party_slots.max(1) as usize).min(4);
@@ -195,7 +197,7 @@ fn party_side(
                 let mut hero = cell.spawn((Button, PartySlotButton(i), glass::tile(on, HERO_W)));
                 hero.entry::<Node>().and_modify(|mut n| n.width = Val::Percent(100.0));
                 hero.with_children(|c| {
-                    Art::Class(class.to_string()).draw(c, wa, 96.0);
+                    worn.hero(class, i).draw(c, wa, 96.0);
                     c.spawn((PartySlotHeroName(i), glass::text(name, 18.0, if on { glass::TITLE } else { glass::TEXT })));
                     c.spawn(glass::text(class_info(class).name, 14.0, glass::DIM));
                 });

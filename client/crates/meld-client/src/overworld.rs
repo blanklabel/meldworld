@@ -4400,7 +4400,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_partner_wears_their_name_and_you_do_not_wear_yours() {
-        let who = meld_client::net::Traveller { name: "Ember".into(), flag: None, class: "psyker".into() };
+        let who = meld_client::net::Traveller { name: "Ember".into(), flag: None, class: "psyker".into(), look: Default::default() };
         let mut world = Overworld::default();
         let named = OwEntity { player: Some(who), ..ent(EntityKind::Player, 0.0, 0.0) };
         world.entities.insert("me".into(), named.clone());

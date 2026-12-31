@@ -1475,6 +1475,14 @@ frames and five order icons drawn in `client/scripts/menu_looks.py` (a major bos
 its patterns in `ring_styles.wesl`, which knows a style by its place in `STYLES`. `MELD_STYLE=<style>`
 puts it on without a server; `MELD_PURSE` earns them all.
 
+**THE SAME UNLOCK COLORS A HERO, AND SKIN IS FREE** (`UX-47`,
+[`dyes.rs`](client/crates/meld-client/src/dyes.rs)). Each party slot wears a style's colors and one of
+`styles::SKINS`, picked on the Look page and seen by everybody. A frame is recolored when it is first
+shown: color says what a pixel is, and what is round it keeps eyes, hair and masks as they were
+drawn. A new style needs a row in `DYES`, a new skin one in `TONES`, and a new class one in `WEAVES`.
+Look at a new row close up, from the front, at an angle and from behind. Draw the player's own heroes
+with `Wardrobe::hero`, never `Art::Class`.
+
 **A SAVED PARTY IS ONLY AS REAL AS ITS EDGES** (`PT-4`). The Drill Yard's named
 compositions (save / load / delete / rename, per account, with the gear each was wearing)
 had been shipped for a while and still read as absent, because four small things each broke

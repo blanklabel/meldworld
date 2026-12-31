@@ -652,18 +652,20 @@ pub(crate) fn stand_somebody(
         .id()
 }
 
-/// Whoever leads the party is who walks about town, from the moment that changes.
+/// Whoever leads the party is who walks about town, in what they wear, from the moment either
+/// changes.
 pub(crate) fn dress_the_avatar(
     session: Res<Session>,
     wa: Option<Res<WorldAssets>>,
+    wardrobe: Res<crate::wardrobe::Wardrobe>,
     mut worn: Local<String>,
     mut avatar: Query<(Ref<CityPlayer>, &mut CharSprite)>,
 ) {
     let (Some(wa), Ok((player, mut sprite))) = (wa, avatar.single_mut()) else { return };
     let lead = session.party.first().map_or("explorer", String::as_str);
-    if player.is_added() || *worn != lead {
+    if player.is_added() || *worn != lead || wardrobe.is_changed() {
         lead.clone_into(&mut worn);
-        sprite.frames = wa.class_frames(lead).clone();
+        sprite.frames = wa.hero_frames(lead, &wardrobe.look(0));
     }
 }
 

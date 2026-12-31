@@ -5,6 +5,7 @@
 //! Extracted from `main.rs` during the module reorg.
 
 use meld_proto::abilities::{Tell, Told};
+use meld_proto::styles::HeroLook;
 use meld_proto::tactics::{self, Act, Body, Choice, Field};
 use bevy::ui_widgets::Button;
 use bevy::picking::hover::Hovered;
@@ -385,7 +386,7 @@ pub(crate) fn spawn_hero_actor(
     let class_status =
         c.statuses.iter().find_map(|s| s.strip_prefix("class:")).unwrap_or("");
     let class = if class_status.is_empty() { "explorer" } else { class_status };
-    let frames = wa.class_frames(class);
+    let frames = wa.hero_frames(class, &HeroLook::from_statuses(&c.statuses));
     let base_tint = Color::srgb(1.2, 1.18, 1.08);
     let mat = mats.add(hd2d::sprite_material(base_tint, frames.idle[0].clone()));
     let mut cs = CharSprite::new(frames.clone(), mat.clone(), root);
