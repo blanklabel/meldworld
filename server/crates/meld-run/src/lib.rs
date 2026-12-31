@@ -11,7 +11,7 @@ pub mod ability_effects;
 use std::collections::HashMap;
 
 use meld_balance::Balance;
-use meld_battle::{Battle, Fighter};
+use meld_battle::{kindled::Kindled, Battle, Fighter};
 use meld_proto::common::{ItemStack, LootGear};
 use meld_proto::enums::{
     CharacterClass, CombatantKind, DamageType, EncounterClass, Insurance, RunResult,
@@ -1073,6 +1073,13 @@ pub fn enemy_fighters(
             f.flees = m.flees;
             let (g, r, c, q) = (&balance.gathering, &balance.railway, &balance.cradle, &balance.banquet);
             let x = &balance.multiplying;
+            let e = &balance.encounters;
+            f.kindled = match m.affix.as_str() {
+                "Regenerating" => Some(Kindled::Mends { share: e.elite_mends, shut: e.elite_mend_shut_ticks, again: 0 }),
+                "Burning" => Some(Kindled::Burns { share: e.elite_burns }),
+                "Poisonous" => Some(Kindled::Poisons),
+                _ => None,
+            };
             let takes = meld_battle::multiply::Takes { least: x.windup_ticks, notice: x.windup_notice_ticks, most: x.windup_ticks_max };
             match m.monster_kind.as_str() {
                 "verdant_ooze" | "bog_ooze" | "slimeling" if m.boss_kind.is_empty() => {

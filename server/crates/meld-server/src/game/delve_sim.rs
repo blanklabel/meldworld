@@ -708,7 +708,9 @@ impl<'a> Sim<'a> {
             }
             self.path.clear();
             let foes = self.w.battles[0].battle.wire_combatants().1;
-            self.facing = (foes[0].monster_kind.clone().unwrap_or_default(), foes.len(), 0);
+            let elite = |f: &&Combatant| f.statuses.iter().any(|s| s == "enc:elite");
+            let led = foes.iter().find(elite).unwrap_or(&foes[0]);
+            self.facing = (led.monster_kind.clone().unwrap_or_default(), foes.len(), 0);
         }
         let hp = |s: &Self| s.w.battles.first().map(|b| b.battle.wire_combatants().0.iter().map(|c| c.hp.max(0)).collect::<Vec<_>>());
         let before = hp(self);

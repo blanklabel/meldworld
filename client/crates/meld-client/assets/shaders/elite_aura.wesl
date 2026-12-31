@@ -26,6 +26,7 @@ const GLINT: f32 = 6.0;
 const DUST: f32 = 7.0;
 const WISP: f32 = 8.0;
 const GOLD: f32 = 9.0;
+const MEND: f32 = 10.0;
 
 const CELLS: f32 = 92.0;
 // The art fills the middle half of its picture, feet a quarter of the way up.
@@ -73,6 +74,13 @@ fn mote(p: vec2<f32>, n: f32, t: f32) -> f32 {
         glow = 1.0 - k;
     } else if is(GOLD) || is(WISP) {
         at = vec2(across * 24.0 + sin(k * 5.0 + own * 6.0) * 4.0, high * 24.0 + k * 30.0);
+    } else if is(MEND) {
+        // The cross of a healing hand, climbing.
+        at = vec2(across * 25.0, high * 16.0 + k * 40.0);
+        let d = abs(p - floor(at));
+        let arm = select(2.5, 3.5, own > 0.5);
+        let cross = max(step(d.x, 0.5) * step(d.y, arm), step(d.y, 0.5) * step(d.x, arm));
+        return cross * smoothstep(0.0, 0.15, k) * (1.0 - smoothstep(0.6, 1.0, k));
     } else if is(FROST) {
         at = vec2(across * 27.0 + sin(k * 4.0 + own * 6.0) * 5.0, 58.0 - k * 58.0);
     } else if is(POISON) {
@@ -134,7 +142,7 @@ fn veil(p: vec2<f32>, t: f32) -> f32 {
         }
         return a * (1.0 - smoothstep(0.8, 1.35, y));
     }
-    if is(GOLD) {
+    if is(GOLD) || is(MEND) {
         let far = clamp(1.0 - length(vec2(x * 0.95, (y - 0.5) * 1.1)), 0.0, 1.0);
         return far * far * (0.75 + 0.15 * sin(t * 2.0));
     }

@@ -429,9 +429,11 @@ somebody, which is the only way to surprise one.
 
 **AN ELITE WEARS WHAT IT IS** (`DG-202`, [`elites.rs`](client/crates/meld-client/src/elites.rs)): its twist
 (Swift, Brutal, ...) picks its colors, and the element its kind fights with goes round it and lights the floor.
-A new twist goes in `meld_proto::elites::TWISTS` and needs colors and an effect; a new creature that burns,
-poisons, freezes or shocks goes in `element_of`. `MELD_BATTLE=elite:Swift+dune_wyrm,+sporeling` shows up to
-three, and `MELD_DELVE_FLOOR=d<N>:elite` starts beside a floor's own.
+Regenerating, Burning and Poisonous do something in the fight (`DG-206`, `meld_battle::kindled`), and only a
+dungeon's elites have them. A new twist goes in `meld_proto::elites::TWISTS` and needs colors and an effect; a
+new creature that burns, poisons, freezes or shocks goes in `element_of`.
+`MELD_BATTLE=elite:Swift+dune_wyrm,+sporeling` shows up to three, and `MELD_DELVE_FLOOR=d<N>:elite` starts beside a
+floor's own.
 
 **A HERO'S DEATH IS WHAT COSTS YOU, NOT THE RUN'S.** The durability tax is charged per
 FALL on that hero's own equipped insured pieces (`insured_death_decay`, CANON D6), so a
