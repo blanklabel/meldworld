@@ -878,7 +878,7 @@ pub(crate) fn pump_net(
                     let halved = c.statuses.iter().any(|s| s.starts_with(HALVED_TOKEN));
                     let of = c.statuses.iter().find_map(|s| s.strip_prefix(OFF_TOKEN).or(s.strip_prefix(CALLED_TOKEN)));
                     let known = battle.combatants.iter().any(|x| x.id == c.id);
-                    if let Some(done) = if known { Some(c.id.as_str()).filter(|_| halved) } else { of } {
+                    if let Some(done) = if known { halved.then_some(c.id.as_str()) } else { of } {
                         battle.windups.retain(|w| w.who != done);
                         hitfx.callouts.retain(|c| !(c.combatant_id == done && c.flashing));
                     }

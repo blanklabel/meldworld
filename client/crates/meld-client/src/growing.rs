@@ -316,7 +316,7 @@ mod tests {
     fn a_howl_goes_out_from_the_head_in_rings() {
         for t in [0.1, 0.9, 2.3] {
             let rings = shown(Grows::Howl, t, 0.5);
-            assert!(!rings.is_empty() && rings.len() % TOGETHER == 0, "{} at {t}", rings.len());
+            assert!(!rings.is_empty() && rings.len().is_multiple_of(TOGETHER), "{} at {t}", rings.len());
             assert!(rings.iter().all(|s| s.at.y > 1.2), "a howl goes up");
         }
     }
