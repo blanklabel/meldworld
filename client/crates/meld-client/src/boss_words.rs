@@ -13,10 +13,11 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use meld_proto::bosses::BRIAR_RETURNED;
-use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE};
+use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, PARTED_LINE};
 
 mod little;
 mod major;
+mod sorrow;
 
 use crate::boss_glyphs as glyphs;
 use crate::sfx::{Cue, Sfx};
@@ -48,9 +49,11 @@ pub(crate) struct WordsInput {
     pub(crate) bodies: Vec<String>,
     /// The body with its hide showing.
     pub(crate) bare: Option<String>,
+    /// Both ends of a chain, each with whether it is taut and whether it has been pulled.
+    pub(crate) tied: Vec<(String, bool, bool)>,
     /// Heroes standing in the guard the move reads.
     pub(crate) guarded: Vec<String>,
-    /// The breath is in, and held.
+    /// The breath is in, and held; or the wings are open.
     pub(crate) holding: bool,
     /// Blows needed (plates to draw). 0 = unknown.
     pub(crate) goal: u32,
@@ -90,6 +93,8 @@ pub(crate) enum Kind {
     Crawl,
     Gather,
     Chase,
+    Chain,
+    Wings,
 }
 
 impl Kind {
@@ -125,6 +130,8 @@ enum Part {
     Glow,
     Ring,
     Held,
+    Link,
+    Feather,
 }
 
 pub(crate) struct Row {
@@ -316,6 +323,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::StoneCrack),
         answered: Cue::CrackWide,
         missed: Cue::StoneSettle,
+    },
+    Row {
+        boss: "weepingcolossus",
+        row: 1,
+        kind: Kind::Chain,
+        hold: 1.4,
+        opens: Cue::PlatesClang,
+        turns: Some(Cue::PlatesLock),
+        bed: Some(Cue::Weep),
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesLock,
+    },
+    Row {
+        boss: "weepingcolossus",
+        row: 2,
+        kind: Kind::Wings,
+        hold: 1.4,
+        opens: Cue::StoneSettle,
+        turns: Some(Cue::FoldShut),
+        bed: Some(Cue::Weep),
+        hit: Some(Cue::StoneCrack),
+        answered: Cue::CrackWide,
+        missed: Cue::FoldShut,
     },
     Row {
         boss: "ashenleviathan",
@@ -589,6 +620,8 @@ struct Show {
     /// Eased 0 to 1: the named hero is braced; the breath is held.
     braced: f32,
     held: f32,
+    /// Eased, for each end of a chain: taut, and pulled.
+    ties: [(f32, f32); 2],
     /// Who the finger was on before, and seconds since it left them.
     was: Option<String>,
     swung: f32,
@@ -627,6 +660,7 @@ impl Show {
             turned: false,
             braced: 0.0,
             held: 0.0,
+            ties: [(0.0, 0.0); 2],
             was: None,
             swung: SWING,
             said_to: input.marked.clone(),
@@ -671,6 +705,11 @@ impl Show {
                 Some(now) => {
                     if now.phase == Phase::Open && now.home > self.input.home {
                         play(Cue::SlimeHome);
+                    } else if now.phase == Phase::Open && now.holding && !self.input.holding && self.row.kind == Kind::Wings {
+                        // Nobody is marked once they are open.
+                        self.was = self.input.marked.clone();
+                        self.line = Line::new(PARTED_LINE);
+                        play(Cue::StoneShatter);
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding {
                         play(Cue::Hush);
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
@@ -720,6 +759,10 @@ impl Show {
             let braced = self.input.marked.as_ref().is_some_and(|m| self.input.guarded.contains(m));
             self.braced = ease(self.braced, f32::from(u8::from(braced)), 9.0);
             self.held = ease(self.held, f32::from(u8::from(self.input.holding)), 7.0);
+            for (shown, (_, taut, pulled)) in self.ties.iter_mut().zip(&self.input.tied) {
+                shown.0 = ease(shown.0, f32::from(u8::from(*taut)), 6.0);
+                shown.1 = ease(shown.1, f32::from(u8::from(*pulled)), 6.0);
+            }
         }
         self.kick = if self.kick < self.blow { (self.kick + dt * 16.0).min(self.blow) } else { self.blow };
         let n = self.chunks();
@@ -811,6 +854,7 @@ struct Stage {
     /// Where the finger was, and whom it beckons.
     was: Option<Spot>,
     called: Option<Spot>,
+    tied: Vec<Spot>,
     bodies: Vec<Option<Spot>>,
     bare: Option<Spot>,
     guarded: Vec<Spot>,
@@ -1120,6 +1164,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Seat => major::seat(&scene, page),
         Kind::Echo => major::echo(&scene, page),
         Kind::Chase => major::chase(&scene, page),
+        Kind::Chain => sorrow::chain(&scene, page),
+        Kind::Wings => sorrow::wings(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2453,6 +2499,7 @@ pub(crate) fn drive_boss_words(
         marked: input.marked.as_deref().and_then(on_screen).map(|m| m.0),
         was: show.was.as_deref().and_then(on_screen).map(|m| m.0),
         called: input.called.as_deref().and_then(on_screen).map(|m| m.0),
+        tied: input.tied.iter().filter_map(|t| on_screen(&t.0).map(|t| t.0)).collect(),
         bodies: input.bodies.iter().map(|b| on_screen(b).map(|b| b.0)).collect(),
         bare: input.bare.as_deref().and_then(on_screen).map(|b| b.0),
         guarded: input.guarded.iter().filter_map(|g| on_screen(g).map(|g| g.0)).collect(),
@@ -2598,6 +2645,7 @@ mod tests {
             marked: Some(at(0.62, 0.7, 0.07)),
             was: None,
             called: None,
+            tied: vec![at(0.42, 0.7, 0.07), at(0.62, 0.7, 0.07)],
             bodies: vec![Some(at(0.2, 0.25, 0.07)), Some(at(0.6, 0.25, 0.07))],
             bare: Some(at(0.6, 0.25, 0.07)),
             guarded: vec![at(0.62, 0.7, 0.07), at(0.4, 0.7, 0.07)],
@@ -2622,6 +2670,8 @@ mod tests {
                 left: (12.0 - at).max(0.0).ceil() / 12.0,
                 progress: ((at / 3.0).floor() * 2.0).min(10.0) / 10.0,
                 phase: if at > 12.0 { end } else { Phase::Open },
+                holding: row.kind == Kind::Wings && at > 8.0,
+                tied: vec![("h".into(), at > 4.0, at > 7.0), ("b".into(), at > 9.0, false)],
                 ..input(row)
             };
             show.step(1.0 / 30.0, Some(&now), |c| cues.push(c));
@@ -2727,7 +2777,7 @@ mod tests {
 
     #[test]
     fn every_frame_fits_the_page_at_every_size_and_with_nobody_to_look_at() {
-        let empty = |w, h| Stage { boss: None, boss_quad: None, marked: None, bodies: vec![], bare: None, guarded: vec![], ..stage(w, h) };
+        let empty = |w, h| Stage { boss: None, boss_quad: None, marked: None, tied: vec![], bodies: vec![], bare: None, guarded: vec![], ..stage(w, h) };
         for stage in [stage(1280.0, 800.0), stage(3440.0, 1440.0), stage(900.0, 1200.0), empty(1280.0, 800.0)] {
             for row in ROWS {
                 for end in [Phase::Answered, Phase::Missed] {
@@ -3037,7 +3087,7 @@ mod tests {
         use Part::*;
         let parts = [
             None, Halo, Face, Plain, Ghost, Flame, Body, Strip, Cover, Dark, Pool, Bubble, Plate, Tooth, Scale, Spark, Tear, Thorn, Note,
-            Glow, Ring, Held,
+            Glow, Ring, Held, Link, Feather,
         ];
         for part in parts {
             let name = format!("PART_{part:?}").to_uppercase();

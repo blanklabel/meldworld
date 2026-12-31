@@ -1,6 +1,7 @@
 # Boss stages: every boss does more than one thing
 
-> **Status: proposal (DG-196).** Nothing here is built. It sits on the trials in
+> **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197) and the Weeping Colossus
+> (DG-207), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -194,13 +195,13 @@ bare-handed until it is shaken loose. Nothing sticks to a caster's hands or an I
 ### The Weeping Colossus
 
 A stone angel in chains that does not want to fight. **Builds:** *grief*. Each time a hero falls below
-half health it weeps, and that is a step of power. Healing them again takes it away. So this is
-the fight for a party that keeps itself well.
+half health it weeps, and that is a step of power. Healing them again takes it away, and so
+does answering its move. So this is the fight for a party that keeps itself well. Built in DG-207.
 
 | | |
 |---|---|
 | **1. It folds in** | As now: guard while it is shut, strike when the light shows. |
-| **2. Its chains** | *"I'm so lonely."* A chain joins two heroes. What one takes, both take. A guard by either covers both, and a heal reaches both. A blow by both, one after the other, breaks it. |
+| **2. Its chains** | *"I'm so lonely."* A chain joins two heroes. What one takes, both take. A guard by either covers both, and a heal reaches both. A blow by one pulls at it while the other stands in a guard; when both have pulled, it breaks. |
 | **3. Under its wings** | *"Free me from my shame."* It folds round one hero. Nothing can hurt them in there, and only they can see what is wrong with it: one chain runs through its heart. When they break it the wings fall open, and the others need to have a blow ready. Left too long, it pulls the chain tight and mends. |
 
 ### The Mire Drowned
@@ -310,7 +311,7 @@ Moves that name two heroes, or one hero and the others, change for a party with 
 | Pyrewarden 3 | The lone hero is the one burning, so their blows are safe while it lasts. |
 | Choirmother 2 | As now: a guard breaks the song. |
 | Ironmaw 2 | The hero is drawn to a needle in the floor, and guards as they reach it. |
-| Weeping Colossus 2 | The chain joins the hero to the Colossus: what one takes, both take. |
+| Weeping Colossus 2 | The chain joins the hero to the Colossus. Each blow struck out of a guard pulls at it, and one struck without a guard hurts the hero. |
 | Weeping Colossus 3 | The hero strikes from inside and again as it opens. |
 
 Four heroes of one class can answer everything too: nothing here asks for a kind of damage, only for

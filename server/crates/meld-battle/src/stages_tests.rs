@@ -3,7 +3,7 @@ use super::*;
 use meld_proto::bosses::BRIAR_RETURNED;
 use meld_proto::trials::{self, Watch};
 
-fn b() -> Balance {
+pub(super) fn b() -> Balance {
     let mut b = Balance::load_default().unwrap();
     b.boss_trials.first_ticks = 0;
     b.boss_trials.every_ticks = 10;
@@ -15,13 +15,13 @@ fn him(n: usize) -> Battle {
     quiet(facing(BRIAR_RETURNED, party(n), &b()))
 }
 
-fn hurt_to(battle: &mut Battle, share: f64) {
+pub(super) fn hurt_to(battle: &mut Battle, share: f64) {
     let i = at(battle, "boss");
     battle.fighters[i].hp = (f64::from(battle.fighters[i].max_hp) * share) as i32;
 }
 
 /// Lets time pass with nobody acting but him, until `done`.
-fn wait(battle: &mut Battle, done: impl Fn(&Battle) -> bool) -> Vec<Event> {
+pub(super) fn wait(battle: &mut Battle, done: impl Fn(&Battle) -> bool) -> Vec<Event> {
     let mut events = Vec::new();
     for _ in 0..900 {
         if done(battle) {
@@ -39,21 +39,24 @@ fn wait(battle: &mut Battle, done: impl Fn(&Battle) -> bool) -> Vec<Event> {
     panic!("it never came");
 }
 
-fn stage(battle: &Battle) -> Option<String> {
+pub(super) fn stage(battle: &Battle) -> Option<String> {
     token(battle, "boss", trials::STAGE_TOKEN)
 }
 
-fn wearing(battle: &Battle, what: &str) -> Vec<String> {
+pub(super) fn wearing(battle: &Battle, what: &str) -> Vec<String> {
     let f = battle.fighters.iter().filter(|f| f.statuses.iter().any(|s| s == what));
     f.map(|f| f.combatant_id.clone()).collect()
 }
 
-fn opens(battle: &mut Battle, watch: Watch) {
+pub(super) fn opens(battle: &mut Battle, watch: Watch) {
     wait(battle, |b| b.open_trial().is_some_and(|t| t.watch == watch));
 }
 
 fn in_stage(n: usize, share: f64, want: &str) -> Battle {
-    let mut battle = him(n);
+    brought_to(him(n), share, want)
+}
+
+pub(super) fn brought_to(mut battle: Battle, share: f64, want: &str) -> Battle {
     hurt_to(&mut battle, share);
     while stage(&battle).as_deref() != Some(want) {
         battle.trial.as_mut().unwrap().stages.moves = b().boss_stages.ends_after_moves;

@@ -4226,6 +4226,19 @@ volley_least_ticks = 26       # ...to this
 volley_hit = 0.18             # to a hero with no guard up
 volley_return = 0.012         # of the boss's max HP, for each thrown back
 lone_volley = 3               # thorns for a hero alone, before any roses
+grieves_below = 0.5           # it weeps for a hero under this share of their health...
+grief_per_step = 0.12         # ...and each adds this to what it casts, up to power_steps of them
+chain_window_ticks = 240
+chain_share = 0.5             # of what one end of the chain takes, to the other
+chain_hit = 0.28              # to both ends, if it holds
+chain_snag = 0.06             # to a hero alone who pulls without bracing first...
+lone_pulls = 2                # ...and how many pulls they need
+wings_window_ticks = 200
+heart_blows = 2               # from the hero inside, to break the chain through its heart
+heart_early_asks = 1.0        # more of them, for each blow from outside while it is shut
+wings_open_ticks = 90         # then this long for blows struck out of a guard...
+lone_wings_open_ticks = 140
+wings_blows_per_hero = 0.5    # ...this many
 
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial

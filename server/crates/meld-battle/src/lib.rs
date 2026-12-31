@@ -28,10 +28,13 @@ pub mod kindled;
 pub mod multiply;
 mod forms;
 mod room;
+mod sorrow;
 mod tells;
 mod stages;
 #[cfg(test)]
 mod stages_tests;
+#[cfg(test)]
+mod sorrow_tests;
 mod trial;
 #[cfg(test)]
 mod windup_tests;
@@ -5428,6 +5431,7 @@ impl Battle {
         // answers a berserk ally rather than the party racing to out-damage them. The Regen
         // drip does not (`Battle::mend`), or a party holding Regen is simply immune to it.
         let mut out = self.mend(actor_i, raw);
+        out.extend(self.mends_down_the_chain(actor_i, raw));
         let calmed = self.shake_off(actor_i, meld_proto::statuses::CLEARED_BY_HEALING);
         out.extend(calmed);
         // The same side, because an absorbed hit heals too, and its "healer" is the enemy.
@@ -5604,7 +5608,7 @@ impl Battle {
         let target_i = target?;
         let atk = self.fighters[actor_i].atk;
         let def = self.fighters[target_i].def;
-        let defending = self.fighters[target_i].defending;
+        let defending = self.fighters[target_i].defending || self.covered_by_the_chain(target_i);
         let basic_type = self.fighters[actor_i].basic_attack_type;
         let effects = match self.roll_dodge(target_i) {
             Some(dodge) => dodge,
@@ -5834,7 +5838,7 @@ impl Battle {
     /// Whether a blow landing on `tick` would find this fighter.
     fn there_at(&self, i: usize, tick: u64) -> bool {
         let f = &self.fighters[i];
-        f.alive && !f.away && f.phased_until <= tick
+        f.alive && !f.away && f.phased_until <= tick && !self.enfolded(i)
     }
 
     fn wind_up_of(&self, i: usize) -> Option<Event> {
@@ -5889,6 +5893,7 @@ impl Battle {
     ) -> Resolution {
         let aim = aim.filter(|t| self.there_at(*t, self.tick_count));
         let ability = self.fighters[actor_i].abilities[idx].clone();
+        self.casts(true);
         let mut effects = Vec::new();
         let mut let_through = Vec::new();
         for eff in &ability.effects {
@@ -6010,6 +6015,7 @@ impl Battle {
                 }
             }
         }
+        self.casts(false);
         self.reset_gauge(actor_i);
         Resolution { ability: Some(ability.ability_kind.clone()), damage_type: None,
             action_id: None,
@@ -6052,9 +6058,10 @@ impl Battle {
                 .fighters
                 .iter()
                 .enumerate()
-                .filter(|(_, f)| {
+                .filter(|(i, f)| {
                     f.alive
                         && f.phased_until <= self.tick_count
+                        && !self.enfolded(*i)
                         && f.combatant_id != actor_id
                         && meld_proto::factions::battle_at_odds(
                         &actor_faction,
@@ -6124,7 +6131,7 @@ impl Battle {
         // turn, never the fight.
         let tick = self.tick_count;
         let reachable: Vec<usize> =
-            hostile.iter().copied().filter(|&i| self.fighters[i].phased_until <= tick).collect();
+            hostile.iter().copied().filter(|&i| self.fighters[i].phased_until <= tick && !self.enfolded(i)).collect();
         let hostile = if reachable.is_empty() { hostile } else { reachable };
         let standing: Vec<usize> =
             hostile.iter().copied().filter(|&i| self.fighters[i].fade.is_none()).collect();
@@ -7006,7 +7013,7 @@ impl Battle {
             };
             let floor = (raw as f64) * self.damage_floor_fraction;
             let past = ((raw - shield) as f64).max(floor);
-            let guard = if self.fighters[target_i].defending { 1.0 - self.defend_reduction } else { 1.0 };
+            let guard = if self.fighters[target_i].defending || self.covered_by_the_chain(target_i) { 1.0 - self.defend_reduction } else { 1.0 };
             ((past * guard).round() as i32).max(self.min_damage)
         };
         // **A SPELL CAN CRIT.** Crits used to exist only inside `resolve_attack`, so the
@@ -7741,6 +7748,7 @@ impl Battle {
         } else if self.fighters[target_i].spent() {
             effects.extend(self.fall(target_i));
         }
+        effects.extend(self.down_the_chain(target_i, hp_loss));
         // A cashed-in combo is announced so the client can call it out; a player who
         // cannot see the sequence land will never learn to build for it.
         if let Some(key) = combo_hit {

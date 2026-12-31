@@ -78,7 +78,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Channel | | 12% per sound to whoever made it, to 35% |
 | **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 40% |
-| **weepingcolossus** | `Timing`: guard while it is shut, strike when the light shows | Channel | while shut | 18% to all |
+| **weepingcolossus** | `Timing`: guard while it is shut, strike when the light shows | Acts | while shut | 18% to all |
+| **weepingcolossus**, second stage | `Chained`: each of the two tied heroes strikes while the other guards | Acts | yes | 28% to both |
+| **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
 | **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
 | **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
@@ -227,7 +229,7 @@ No new messages. Tokens ride `statuses`:
   | Sepulcher | Moonlight and rising mist | |
   | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him | |
   | Ironmaw | Teeth close in from above and below | They snap shut |
-  | Weeping Colossus | The edges of the picture fold in | |
+  | Weeping Colossus | The edges of the picture fold in. In the rain the words are strung on a chain between two heroes; split with light, stone wings close round one | |
   | Miredrowned | Water climbs the screen | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
   | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus; held, it stands sharp and hot | A blast of heat |

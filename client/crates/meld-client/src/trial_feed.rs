@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, SUMMONED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -120,6 +120,12 @@ impl TrialFeed {
         now.called = wearing(CALLED_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.bare = wearing(BARE_TOKEN).next().map(|c| c.id.clone());
         now.guarded = wearing(GUARD_TOKEN).map(|c| c.id.clone()).collect();
+        now.tied = wearing(TIED_TOKEN)
+            .map(|c| {
+                let has = |token: &str| c.statuses.iter().any(|s| s == token);
+                (c.id.clone(), has(TAUT_TOKEN), has(PULLED_TOKEN))
+            })
+            .collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
         for body in wearing(SUMMONED_TOKEN) {
             if !now.bodies.contains(&body.id) {
@@ -356,6 +362,26 @@ mod tests {
         assert!(!feed.read(&battle, &[]), "the held breath opened as a new move");
         let now = feed.now.clone().unwrap();
         assert_eq!((now.holding, now.left, now.progress), (true, 1.0, 0.0));
+    }
+
+    #[test]
+    fn a_chain_is_followed_to_both_ends_and_the_wings_open_without_a_new_move() {
+        let mut battle = fight("weepingcolossus", &["trial:chained", "trial_count:2", "trial_left:100"]);
+        battle.combatants[0].statuses.extend([TIED_TOKEN.into(), TAUT_TOKEN.into()]);
+        battle.combatants.push(body("h2", "Zed", true, &[TIED_TOKEN]));
+        let mut feed = TrialFeed::default();
+        feed.read(&battle, &[Said::Opened]);
+        assert_eq!(feed.now.as_ref().unwrap().tied, [("h".to_string(), true, false), ("h2".to_string(), false, false)]);
+
+        let mut battle = fight("weepingcolossus", &["trial:wings", "trial_count:2", "trial_left:100"]);
+        battle.combatants[0].statuses.push(MARK_TOKEN.into());
+        let mut feed = TrialFeed::default();
+        assert!(feed.read(&battle, &[Said::Opened]));
+        battle.combatants[0].statuses.clear();
+        wear(&mut battle, &["trial:wings", "trial_count:2", "trial_left:100", HOLD_TOKEN]);
+        assert!(!feed.read(&battle, &[]));
+        let now = feed.now.unwrap();
+        assert_eq!((now.row, now.holding, now.marked), (2, true, None));
     }
 
     #[test]

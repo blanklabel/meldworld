@@ -318,6 +318,19 @@ pub struct BossStages {
     pub volley_hit: f64,
     pub volley_return: f64,
     pub lone_volley: usize,
+    pub grieves_below: f64,
+    pub grief_per_step: f64,
+    pub chain_window_ticks: u64,
+    pub chain_share: f64,
+    pub chain_hit: f64,
+    pub chain_snag: f64,
+    pub lone_pulls: usize,
+    pub wings_window_ticks: u64,
+    pub heart_blows: usize,
+    pub heart_early_asks: f64,
+    pub wings_open_ticks: u64,
+    pub lone_wings_open_ticks: u64,
+    pub wings_blows_per_hero: f64,
 }
 
 /// Every hit is a share of the hero's max HP.

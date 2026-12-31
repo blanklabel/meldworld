@@ -808,7 +808,7 @@ impl<'a> Sim<'a> {
             // A hero already in the guard it is asked for can wait.
             let stands = |i: usize| asks(i) == Some(Answer::Defend) && wears(i, trials::GUARD_TOKEN);
             waiting.sort_by_key(|i| {
-                let urgent = !stands(*i) && wears(*i, trials::MARK_TOKEN);
+                let urgent = !stands(*i) && (wears(*i, trials::MARK_TOKEN) || wears(*i, trials::TIED_TOKEN));
                 (answers && stands(*i), answers && !urgent, self.last_order[*i])
             });
             let Some(&slot) = waiting.first() else { return };
