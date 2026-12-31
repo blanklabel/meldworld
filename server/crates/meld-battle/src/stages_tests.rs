@@ -126,6 +126,24 @@ fn a_hand_whose_hero_falls_is_called_off_and_never_answered() {
 }
 
 #[test]
+fn thorns_for_heroes_who_fell_are_nobody_s_answer() {
+    let mut battle = in_stage(3, 0.4, "3");
+    opens(&mut battle, Watch::Volley);
+    for i in 0..2 {
+        battle.apply_typed_damage(i, 1_000_000, DamageType::None);
+    }
+    let last = battle.fighters[2].combatant_id.clone();
+    let mut events = Vec::new();
+    while battle.open_trial().is_some() {
+        if battle.awaiting_turn(&last) {
+            events.extend(defend(&mut battle, &last));
+        }
+        events.extend(battle.tick());
+    }
+    assert_eq!(["trial_answered", "trial_missed", "trial_over"].map(|s| said(&events, s)), [0, 0, 1]);
+}
+
+#[test]
 fn a_new_stage_opens_with_his_move() {
     for (n, share, want) in [(2, 0.7, "2"), (3, 0.4, "3")] {
         let mut battle = in_stage(n, share, want);

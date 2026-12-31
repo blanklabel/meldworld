@@ -869,7 +869,7 @@ impl Battle {
                 o.done >= o.need || (o.hands.moved && held)
             }
             Watch::Hands => self.hands_unanswered(o).is_empty(),
-            Watch::Volley => spent && o.hands.missed == 0,
+            Watch::Volley => spent && o.hands.missed == 0 && !o.hands.wasted,
             Watch::Pods => self.pods_down(o) >= o.bodies.len(),
             Watch::Feed => o.done == o.need && exposed.is_empty() && self.tick_count >= o.fed_at + t.tune.feed_rest_ticks,
             Watch::Body => o.bodies.iter().all(|b| {
