@@ -282,7 +282,7 @@ pub const STAGES: &[Stage] = &[
         only_now: &["finger_bones", "hollow_embrace", "the_laughing_teeth"],
     },
     Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
-    Stage { boss: "weepingcolossus", look: Some("rain"), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
 ];
 
@@ -305,6 +305,12 @@ pub fn grieves(boss: &str) -> bool {
 pub const GRIEF_TOKEN: &str = "trial_grief:";
 /// On each of them.
 pub const WEPT_TOKEN: &str = "trial_wept";
+/// The look of a boss standing in rain that mends it.
+pub const RAIN_LOOK: &str = "rain";
+/// `trial_rain:<n>`: how hard it falls, from 1. Not worn while it has stopped.
+pub const RAIN_TOKEN: &str = "trial_rain:";
+/// A hero's blow of one of these stops it for a while.
+pub const DRIES: &[DamageType] = &[DamageType::Fire, DamageType::Celestial];
 /// On both ends of the chain.
 pub const TIED_TOKEN: &str = "trial_tied";
 /// On an end of it while the other is braced.

@@ -101,23 +101,23 @@ pub(crate) struct WeatherFx {
 /// structure — so they are one builder with four call sites rather than four near-copies,
 /// which is the same argument `ability_fx` makes for carrying sixteen damage types in one
 /// shader.
-struct Falling {
-    name: &'static str,
-    radius: f32,
-    top: f32,
+pub(crate) struct Falling {
+    pub(crate) name: &'static str,
+    pub(crate) radius: f32,
+    pub(crate) top: f32,
     /// Downward speed, and how much each particle varies from it.
-    fall: (f32, f32),
+    pub(crate) fall: (f32, f32),
     /// Sideways wander, which is what separates a drifting flake from a falling drop.
-    drift: f32,
+    pub(crate) drift: f32,
     /// Quad size: x is the width and y the length, so rain can be a streak and snow a dot.
-    size: Vec2,
-    colour: Vec3,
-    alpha: f32,
+    pub(crate) size: Vec2,
+    pub(crate) colour: Vec3,
+    pub(crate) alpha: f32,
     /// Particles born per second across the whole disc.
-    rate: f32,
+    pub(crate) rate: f32,
 }
 
-fn falling(effects: &mut Assets<bevy_hanabi::EffectAsset>, f: Falling) -> Handle<bevy_hanabi::EffectAsset> {
+pub(crate) fn falling(effects: &mut Assets<bevy_hanabi::EffectAsset>, f: Falling) -> Handle<bevy_hanabi::EffectAsset> {
     use bevy_hanabi::*;
 
     let writer = ExprWriter::new();

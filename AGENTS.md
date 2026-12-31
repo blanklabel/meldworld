@@ -2615,6 +2615,8 @@ and casting through all of them. The Briar Lord met again on the Underfold's flo
 `briarlord_returned`, never `briarlord`: the Sunken Garden's fight must not change (owner's rule), and
 `the_garden_fight_move_for_move` prints a number that moves if it did. His later looks are drawn by
 `make_briarlord_looks.py`; `MELD_BATTLE=1 MELD_WORDS=briarlord_returned[2|3|4][+showing|+change]` shows them.
+The Weeping Colossus (`DG-207`, `sorrow.rs`, `storm.rs`) is `weepingcolossus[2|3]`, and `+dry` stops the rain
+that mends it (`downpour.rs`).
 
 **THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
 him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The

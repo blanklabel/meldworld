@@ -201,7 +201,7 @@ does answering its move. So this is the fight for a party that keeps itself well
 | | |
 |---|---|
 | **1. It folds in** | As now: guard while it is shut, strike when the light shows. |
-| **2. Its chains** | *"I'm so lonely."* A chain joins two heroes. What one takes, both take. A guard by either covers both, and a heal reaches both. A blow by one pulls at it while the other stands in a guard; when both have pulled, it breaks. |
+| **2. Its chains** | *"I'm so lonely."* A chain joins two heroes. What one takes, both take. A guard by either covers both, and a heal reaches both. A blow by one pulls at it while the other stands in a guard; when both have pulled, it breaks. **It rains through all of this stage, and the rain slowly mends it**, harder for each hero it grieves for. Breaking the chain stops the rain until it throws another; fire or holy light stops it for a while. |
 | **3. Under its wings** | *"Free me from my shame."* It folds round one hero. Nothing can hurt them in there, and only they can see what is wrong with it: one chain runs through its heart. When they break it the wings fall open, and the others need to have a blow ready. Left too long, it pulls the chain tight and mends. |
 
 ### The Mire Drowned

@@ -19,18 +19,23 @@ pub(super) struct Stages {
     fresh: bool,
     pub(super) roses: BTreeSet<usize>,
     pub(super) grief: sorrow::Grief,
+    pub(super) storm: storm::Storm,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
     pub(super) fn now(&self) -> Option<(u8, usize)> {
         (!self.all.is_empty()).then_some((self.at as u8 + 1, self.moves))
+    }
+
+    pub(super) fn look(&self) -> Option<&'static str> {
+        self.all.get(self.at)?.look
     }
 
     pub(super) fn worn(&self, tick: u64, health: f64) -> Vec<String> {
@@ -39,7 +44,11 @@ impl Stages {
         if !self.grief.of.is_empty() {
             out.push(format!("{}{}", trials::GRIEF_TOKEN, self.grief.of.len()));
         }
-        out.extend(self.all[self.at].look.map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
+        out.extend(self.look().map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
+        let rain = self.rain(tick);
+        if rain > 0 {
+            out.push(format!("{}{rain}", trials::RAIN_TOKEN));
+        }
         if tick < self.turning_until {
             out.push(trials::TURNING_TOKEN.to_string());
         } else if self.at + 1 < self.all.len() {
@@ -167,8 +176,10 @@ impl Battle {
         let until = now + s.tune.breath_ticks;
         let f = &mut self.fighters[boss];
         f.channel = None;
+        let hp = f.hp;
         self.reset_gauge(boss);
         if let Some(t) = self.trial.as_mut() {
+            t.stages.storm = storm::Storm { most: hp, ..Default::default() };
             (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
             t.next_at = until;
             t.cracked_until = 0;

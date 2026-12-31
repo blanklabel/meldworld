@@ -583,6 +583,18 @@ def weep():
     return out
 
 
+@cue(-25, room=0.3)
+def rain():
+    """Steady water on stone, and the heavier drops that land near by."""
+    r = Rng(207)
+    secs = 2.6
+    gust = 0.85 + 0.15 * np.sin(2 * np.pi * ts(secs) / 1.3)
+    out = (band(r.noise(secs), 700, 4200) * 0.55 + band(r.noise(secs), 160, 650) * 0.5) * gust
+    for at in np.sort(r.uniform(0.1, secs - 0.3, 28)):
+        put(out, bubble(r, r.uniform(700, 2300), 0.035), at, r.uniform(0.25, 0.9))
+    return out * curve(secs, (0, 0.3), (0.3, 1), (secs - 0.2, 1), (secs, 0.35))
+
+
 @cue(-15, room=0.35)
 def crack_wide():
     r = Rng(41)

@@ -233,3 +233,78 @@ fn nobody_else_grieves() {
     battle.tick();
     assert!(token(&battle, "boss", trials::GRIEF_TOKEN).is_none());
 }
+
+/// Hurt in its second stage and under no move: `(the fight, the boss, its health as the stage began)`.
+fn in_the_rain(n: usize) -> (Battle, usize, i32) {
+    let mut battle = brought_to(it(n), 0.7, "2");
+    let boss = at(&battle, "boss");
+    let began = battle.fighters[boss].hp;
+    let t = battle.trial.as_mut().unwrap();
+    (t.stages.turning_until, t.next_at) = (0, u64::MAX);
+    battle.fighters[boss].hp = began - began / 20;
+    (battle, boss, began)
+}
+
+fn rained(battle: &mut Battle, boss: usize) -> i32 {
+    let hp = battle.fighters[boss].hp;
+    for _ in 0..battle.trial.as_ref().unwrap().stages.tune.rain_every_ticks {
+        battle.fighters.iter_mut().for_each(|f| f.gauge = 0.0);
+        battle.tick();
+    }
+    battle.fighters[boss].hp - hp
+}
+
+fn rain(battle: &mut Battle) -> Option<String> {
+    battle.show_trial();
+    token(battle, "boss", trials::RAIN_TOKEN)
+}
+
+#[test]
+fn the_rain_mends_it_harder_for_each_hero_wept_for_and_never_past_where_the_stage_began() {
+    let mut dry = quiet(it(3));
+    assert_eq!(rain(&mut dry), None, "only the second stage is wet");
+
+    let (mut battle, boss, began) = in_the_rain(3);
+    assert_eq!(rain(&mut battle).as_deref(), Some("1"));
+    let one = rained(&mut battle, boss);
+    assert!(one > 0);
+    battle.fighters[..2].iter_mut().for_each(|f| f.hp = f.max_hp / 3);
+    battle.settle_trial(&mut Vec::new());
+    assert_eq!(rain(&mut battle).as_deref(), Some("3"));
+    let three = rained(&mut battle, boss);
+    assert!((three - 3 * one).abs() <= 2, "{one} then {three}");
+    battle.fighters[boss].hp = began - 1;
+    assert_eq!(rained(&mut battle, boss), 1);
+    assert_eq!(rained(&mut battle, boss), 0);
+}
+
+#[test]
+fn a_chain_that_comes_apart_stops_the_rain_until_it_throws_another() {
+    let mut battle = chained(2);
+    assert_eq!(rain(&mut battle).as_deref(), Some("1"));
+    battle.trial.as_mut().unwrap().open.as_mut().unwrap().done = 100.0;
+    let events = wait(&mut battle, |b| b.open_trial().is_none());
+    assert_eq!(said(&events, "trial_answered"), 1);
+    assert_eq!(rain(&mut battle), None);
+    let t = battle.trial.as_mut().unwrap();
+    (t.cracked_until, t.next_at) = (0, u64::MAX);
+    let boss = at(&battle, "boss");
+    battle.fighters[boss].hp -= 100;
+    assert_eq!(rained(&mut battle, boss), 0);
+    battle.trial.as_mut().unwrap().next_at = 0;
+    opens(&mut battle, Watch::Chained);
+    assert_eq!(rain(&mut battle).as_deref(), Some("1"));
+}
+
+#[test]
+fn fire_and_holy_light_dry_it_for_a_while_and_steel_does_not() {
+    for (ty, stops) in [(DamageType::Slash, false), (DamageType::Fire, true), (DamageType::Celestial, true)] {
+        let (mut battle, _, _) = in_the_rain(2);
+        battle.fighters[0].basic_attack_type = ty;
+        strike(&mut battle, "h0");
+        assert_eq!(rain(&mut battle).is_none(), stops, "{ty:?}");
+        let long = b().boss_stages.rain_dry_ticks;
+        battle.tick_count += long;
+        assert!(rain(&mut battle).is_some(), "{ty:?} for good");
+    }
+}

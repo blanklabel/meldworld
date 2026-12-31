@@ -1621,6 +1621,9 @@ fn staged(boss: &str, opens: meld_proto::trials::Opens, extra: &str, clock: f32)
     if t::grieves(boss) {
         out.push(format!("{}{}", t::GRIEF_TOKEN, shown + 1));
     }
+    if looks[shown] == Some(t::RAIN_LOOK) && extra != "dry" {
+        out.push(format!("{}{}", t::RAIN_TOKEN, shown + 2));
+    }
     if before || extra == "showing" {
         out.push(t::SHOWING_TOKEN.to_string());
     }

@@ -732,6 +732,7 @@ impl Battle {
             t.last_mark = mark.or(last_mark);
             t.opened += 1;
             t.stages.moves += 1;
+            t.stages.storm.broken = false;
             t.open = Some(open);
         }
         self.reset_gauge(boss);
@@ -850,6 +851,7 @@ impl Battle {
         self.loose_the_thorns(events);
         self.open_the_wings(events);
         self.grieve();
+        self.rain_falls(events);
         self.hold_the_stage();
         self.open_the_stage();
         self.turn_the_stage(events);
@@ -941,6 +943,7 @@ impl Battle {
             if let Some(t) = self.trial.as_mut() {
                 t.grudge = t.grudge.saturating_sub(1);
                 t.stages.grief.of.clear();
+                t.stages.storm.broken = true;
             }
             if let Some(t) = self.trial.as_mut().filter(|_| !as_ever) {
                 // A colossus cracked early stays open to the end of its window.

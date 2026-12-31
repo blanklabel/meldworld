@@ -128,7 +128,7 @@ GROUPS = [
         "scales_close": "Scales: closing along the body", "scale_break": "Scales: one breaks",
         "breath_in": "Breath: drawing in", "breath_choke": "Breath: choked off", "breath_blast": "Breath: not answered",
         "jaws_snap": "Jaws: they shut", "jaws_strain": "Jaws: pulled against", "jaws_break": "Jaws: forced open", "jaws_crunch": "Jaws: not answered",
-        "fold_shut": "The fold: closing in", "weep": "The fold: underneath it", "crack_wide": "The fold: broken open", "stone_settle": "The fold: settled",
+        "fold_shut": "The fold: closing in", "weep": "The fold: underneath it", "rain": "The rain that mends him", "crack_wide": "The fold: broken open", "stone_settle": "The fold: settled",
     }),
 ]
 

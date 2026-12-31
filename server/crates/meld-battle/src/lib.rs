@@ -29,6 +29,7 @@ pub mod multiply;
 mod forms;
 mod room;
 mod sorrow;
+mod storm;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -6277,6 +6278,7 @@ impl Battle {
         res.damage_type = self.last_damage_type.take();
         self.answer_the_blow(&mut res);
         self.answer_kindled(&mut res);
+        self.dry_the_rain(&res);
         res.effects.extend(self.undo_all());
         self.plates_hit.clear();
         self.warded.clear();
