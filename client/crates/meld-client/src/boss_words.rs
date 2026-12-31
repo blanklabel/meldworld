@@ -19,6 +19,7 @@ mod gloam;
 mod scrap;
 mod choir;
 mod cinders;
+mod worm;
 mod little;
 mod major;
 mod sorrow;
@@ -63,6 +64,8 @@ pub(crate) struct WordsInput {
     pub(crate) guarded: Vec<String>,
     /// The breath is in, and held; or the wings are open.
     pub(crate) holding: bool,
+    /// Its fire is at a broken ring, and coming out.
+    pub(crate) spills: bool,
     /// Blows needed (plates to draw). 0 = unknown.
     pub(crate) goal: u32,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
@@ -110,6 +113,7 @@ pub(crate) enum Kind {
     Verse = 34,
     Passed = 35,
     Both = 36,
+    Under = 37,
 }
 
 impl Kind {
@@ -475,6 +479,18 @@ pub(crate) const ROWS: &[Row] = &[
     Row {
         boss: "ashenleviathan",
         row: 1,
+        kind: Kind::Under,
+        hold: 0.8,
+        opens: Cue::StoneCrack,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: None,
+        answered: Cue::StoneSettle,
+        missed: Cue::StoneShatter,
+    },
+    Row {
+        boss: "ashenleviathan",
+        row: 2,
         kind: Kind::Breath,
         hold: 1.0,
         opens: Cue::BreathIn,
@@ -860,6 +876,7 @@ impl Show {
                         play(match self.row.kind {
                             Kind::Prey => Cue::JawsStrain,
                             Kind::Passed => Cue::FireFlare,
+                            Kind::Under => Cue::StoneCrack,
                             _ => Cue::ThornCreak,
                         });
                     }
@@ -915,7 +932,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Passed)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Passed | Watch::Under)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -1298,6 +1315,7 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Verse => choir::verse(&scene, page),
         Kind::Passed => cinders::passed(&scene, page),
         Kind::Both => cinders::both(&scene, page),
+        Kind::Under => worm::under(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2267,6 +2285,7 @@ fn breath(c: &Scene, page: &mut Page) {
     let full = drawn.max(held * mix(0.75, 1.15, near) * (1.0 - 0.35 * show.progress)) * (1.0 - fade) * (1.0 - smooth(good * 3.0));
     let hot = Vec3::new(2.8, 0.85, 0.18);
     page.prop(Part::Glow, mouth, Vec2::splat(mix(60.0, 250.0, full) * c.s * (0.94 + 0.10 * gulp)), 0.0, [0.0; 3], hot, c.alpha * full * 0.95);
+    worm::pours(c, page, c.alpha * c.act);
     if show.over.is_none() {
         for k in 0..if held > 0.5 { 0 } else { 16 } {
             let u = ((c.t * 1.1 + rand(k, 136)) / 1.0).fract();
@@ -3091,7 +3110,7 @@ mod tests {
 
     #[test]
     fn a_held_breath_is_not_a_drawn_one() {
-        let row = row_of("ashenleviathan", 1).unwrap();
+        let row = row_of("ashenleviathan", 2).unwrap();
         let (draw, hold) = (WordsInput { left: 0.2, ..input(row) }, WordsInput { left: 1.0, holding: true, ..input(row) });
         let mut show = Show::new(row, &draw, "you", 0);
         assert!(after(&mut show, 4.0, &draw).contains(&Cue::BreathIn));

@@ -21,7 +21,7 @@ pub(super) fn hurt_to(battle: &mut Battle, share: f64) {
 }
 
 /// Lets time pass with nobody acting but him, until `done`.
-pub(super) fn wait(battle: &mut Battle, done: impl Fn(&Battle) -> bool) -> Vec<Event> {
+pub(super) fn wait(battle: &mut Battle, mut done: impl FnMut(&Battle) -> bool) -> Vec<Event> {
     let mut events = Vec::new();
     for _ in 0..900 {
         if done(battle) {

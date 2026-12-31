@@ -96,17 +96,20 @@ fn authored_size(boss: &str) -> i64 {
             include_str!("../../meld-dungeon-content/content/delve/sunken_garden.dungeon.toml"),
             "[boss.B1]\nsprite = \"briarlord\"\non_enter_spawn = true\nhp_percent = ".to_string(),
         ),
+        "ashenleviathan" => (
+            include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
+            "[boss.B5]\nsprite = \"ashenleviathan\"\non_enter_spawn = true\nhp_percent = ".to_string(),
+        ),
         _ => (
             include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
             format!("{boss} = "),
         ),
     };
-    let sizes = src.split_once("boss_hp_percent = {").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
+    let sizes = src.split_once("boss_hp_percent = {").filter(|_| boss != "ashenleviathan").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
     match sizes.split_once(&entry) {
         Some((_, v)) => {
             v.split(|c: char| !c.is_ascii_digit()).next().and_then(|v| v.parse().ok()).expect("a number")
         }
-        None if boss == "ashenleviathan" => 100,
         None => panic!("{boss} has no authored size"),
     }
 }
@@ -143,6 +146,11 @@ fn set_up(
     m.hp = m.max_hp;
     m.trial = armed;
     battle_with(b, &m, classes, level, gear, seed)
+}
+
+/// What gear is found where a boss of `level` stands. A tier is 100 depth.
+fn own_tier(b: &Balance, level: i32) -> i32 {
+    (f64::from(level) * b.world_scaling.mlevel_divisor / 100.0) as i32
 }
 
 /// As `MELD_GEAR_TIER` dresses a hero.
@@ -597,7 +605,8 @@ fn a_party_may_learn_late_but_not_never() {
     let mut wins = [0; 3];
     for cell in deepest() {
         for (sum, play) in wins.iter_mut().zip([Play::Answers, Play::Learns, Play::Ignores]) {
-            *sum += PARTIES.map(|(_, p)| played(&b, cell, p, cell.1, play, BY_HAND, FEW).wins).iter().sum::<u64>();
+            let gear = Some(own_tier(&b, cell.1));
+            *sum += PARTIES.map(|(_, p)| played_in(&b, cell, p, cell.1, gear, play, BY_HAND, FEW).wins).iter().sum::<u64>();
         }
     }
     let [answers, learns, never] = wins;
@@ -769,8 +778,7 @@ fn table_in_company_and_in_gear() {
         for players in [1, 2, 4] {
             show(cell, &format!("{players} players"), &MIXED.repeat(players), None);
         }
-        // A tier is 100 depth.
-        let tier = (f64::from(cell.1) * b.world_scaling.mlevel_divisor / 100.0) as i32;
+        let tier = own_tier(&b, cell.1);
         for (name, classes) in PARTIES {
             show(cell, &format!("{name}, geared"), classes, Some(tier));
         }

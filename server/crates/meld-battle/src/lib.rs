@@ -34,6 +34,7 @@ mod kept;
 mod scrap;
 mod choir;
 mod cinders;
+mod worm;
 mod gloam;
 #[cfg(test)]
 mod gloam_tests;
@@ -43,6 +44,8 @@ mod scrap_tests;
 mod choir_tests;
 #[cfg(test)]
 mod cinders_tests;
+#[cfg(test)]
+mod worm_tests;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -5732,6 +5735,7 @@ impl Battle {
         }
         self.call_another(actor_i);
         self.picks_one_up(actor_i);
+        self.grows_hotter(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }
