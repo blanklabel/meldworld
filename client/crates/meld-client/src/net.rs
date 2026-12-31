@@ -4082,7 +4082,10 @@ impl Inner {
                     let combatants: Vec<CombatantView> =
                         p.joining_enemies.iter().map(CombatantView::from_wire).collect();
                     // Summoned bodies are announced by the boss words and are no pack.
-                    let grown = |s: &String| s == meld_proto::trials::SUMMONED_TOKEN || s.starts_with(meld_proto::statuses::HALVED_TOKEN) || s.starts_with(meld_proto::statuses::OFF_TOKEN);
+                    use meld_proto::statuses::{CALLED_TOKEN, HALVED_TOKEN, OFF_TOKEN};
+                    let grown = |s: &String| {
+                        s == meld_proto::trials::SUMMONED_TOKEN || [HALVED_TOKEN, OFF_TOKEN, CALLED_TOKEN].iter().any(|t| s.starts_with(t))
+                    };
                     let n = combatants.iter().filter(|c| !c.statuses.iter().any(grown)).count();
                     self.out.push_back(ServerMsg::CombatantsJoined { combatants });
                     self.out.push_back(ServerMsg::Reinforcements {

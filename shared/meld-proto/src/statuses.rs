@@ -140,6 +140,9 @@ pub const HALVED_TOKEN: &str = "halved:";
 /// `off:<combatant id>`: whose body this one came out of, so it can be seen to.
 pub const OFF_TOKEN: &str = "off:";
 
+/// `called:<combatant id>`: whose howl this one came to. It runs in from outside the fight.
+pub const CALLED_TOKEN: &str = "called:";
+
 /// Worn by Nestiph while something raised on her floor is still up.
 pub const IN_BLOOM: &str = "in_bloom";
 

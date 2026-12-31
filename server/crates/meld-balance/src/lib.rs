@@ -211,9 +211,12 @@ pub struct RabbitRun {
     pub gone_at: Vec<f64>,
 }
 
-/// `[multiplying]`: slimes that come apart and fungus that grows more of itself (DG-169).
+/// `[multiplying]`: slimes that come apart, fungus that grows more of itself and wolves that call more (DG-169).
 #[derive(Debug, Clone, Deserialize)]
 pub struct Multiplying {
+    pub windup_ticks: u64,
+    pub windup_notice_ticks: u64,
+    pub windup_ticks_max: u64,
     pub split_at: f64,
     pub splits: u8,
     pub split_atk: f64,
@@ -221,6 +224,10 @@ pub struct Multiplying {
     pub buds: u8,
     pub bud_hp: f64,
     pub bud_atk: f64,
+    pub call_every_turns: u32,
+    pub calls: u8,
+    pub call_hp: f64,
+    pub call_atk: f64,
     pub crowd: usize,
 }
 

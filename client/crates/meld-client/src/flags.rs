@@ -381,9 +381,12 @@ pub(crate) fn ability_flag() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// DEV/QA `MELD_SPLIT=1`: the battle mockup's foe is a slime that comes apart over and over.
-pub(crate) fn split_flag() -> bool {
-    std::env::var_os("MELD_SPLIT").is_some()
+/// DEV/QA `MELD_SPLIT=split|spores|howl`: the battle mockup's foe is a slime that comes apart over
+/// and over, a fungus that throws spores and grows another, or a wolf that howls one in.
+/// `split` is also hurt again while it strains.
+pub(crate) fn split_flag() -> Option<meld_proto::abilities::Grows> {
+    use meld_proto::abilities::Grows;
+    std::env::var("MELD_SPLIT").ok().map(|s| Grows::read(&[format!("grows:{s}")]).unwrap_or(Grows::Split))
 }
 
 /// DEV/QA `MELD_DEATH=<kind or boss>[,<another>][!][@<seconds>]`, or `all`: the battle mockup's foes

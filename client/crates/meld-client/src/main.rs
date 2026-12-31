@@ -113,6 +113,7 @@ mod shine; // UX-46: Epic and Legendary gear catches the light
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod chat; // the chat box
+mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
 mod group; // the co-op group between dives: its card in town, invitations
 mod guild_house;
@@ -557,6 +558,7 @@ fn main() {
         .init_resource::<joining::Joining>()
         .add_systems(OnExit(Screen::Overworld), (joining::forget, despawn::<joining::NewcomerSays>))
         .init_resource::<arena_turn::Stood>()
+        .init_resource::<growing::Growing>()
         .init_resource::<PartyView>()
         .init_resource::<quips::Quips>()
         .insert_resource(BattleFeel::from_flags())
@@ -1159,7 +1161,7 @@ fn main() {
                     despawn::<trapped_room::Rigged>,
                     despawn::<trapped_room::Warning>,
                     despawn::<graves::Grave>,
-                    (despawn::<deaths::DeathPart>, deaths::forget_deaths),
+                    (despawn::<deaths::DeathPart>, deaths::forget_deaths, growing::forget_growing),
                 ),
                 despawn::<CommandWindow>,
                 despawn::<battle_radial::RadialMenu>,
@@ -1380,6 +1382,7 @@ fn main() {
                 turn_preview::tick_windups.before(turn_order::animate_turn_bar),
                 turn_preview::drive_preview.after(turn_order::animate_turn_bar),
                 (threats::drive_threats, threats::mark_the_hunted, threats::drive_worn_plates),
+                (growing::watch_growing, growing::draw_growing).chain().after(animate_battle_actors).after(hd2d::BillboardSet),
             )
                 .run_if(in_state(Screen::Battle)),
         )

@@ -4129,8 +4129,13 @@ boiler_burst = 0.42           # of each hero's max HP, half that to one standing
 boiler_burst_kin = 0.15       # of each other creature's
 cogwright_wound = 1.5         # times the Cogwright's HP, if a Winder got away to her
 
-# Slimes come apart and fungus grows more of itself (DG-169). Both stop, so no fight is endless. [TUNABLE]
+# Slimes come apart, fungus grows more of itself and wolves howl for more (DG-169, DG-204). All of
+# them stop, so no fight is endless. Each winds up first, for `windup_ticks` or `windup_notice_ticks`
+# past the next hero's turn, whichever is later. [TUNABLE]
 [multiplying]
+windup_ticks = 30
+windup_notice_ticks = 15
+windup_ticks_max = 70
 split_at = 0.5                # a slime down to this share of its HP becomes two...
 splits = 2                    # ...this many times over, so one can become four
 split_atk = 0.65              # of what it hit for, in each half
@@ -4138,7 +4143,11 @@ bud_every_turns = 3           # a fungus grows another on its second turn, and t
 buds = 2                      # by each that came in with the pack; what they grow grows nothing
 bud_hp = 0.5                  # shares of its own
 bud_atk = 0.7
-crowd = 8                     # neither happens with this many creatures standing
+call_every_turns = 3          # a wolf howls for another the same way
+calls = 2                     # by each that came in with the pack; those that come call nobody
+call_hp = 0.6
+call_atk = 0.7
+crowd = 8                     # none of it happens with this many creatures standing
 
 # Nestiph's floor of The Still Point (DG-96): what grows there and what fights there. Every
 # clock is longer for fewer than three. [TUNABLE]
