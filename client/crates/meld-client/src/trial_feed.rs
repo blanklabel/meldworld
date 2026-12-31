@@ -127,6 +127,7 @@ impl TrialFeed {
         now.marked = wearing(MARK_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.called = wearing(CALLED_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.bare = wearing(BARE_TOKEN).next().map(|c| c.id.clone());
+        now.loud = wearing(BARE_TOKEN).map(|c| c.id.clone()).collect();
         now.guarded = wearing(GUARD_TOKEN).map(|c| c.id.clone()).collect();
         now.tied = wearing(TIED_TOKEN)
             .map(|c| {

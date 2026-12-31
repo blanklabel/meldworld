@@ -359,6 +359,14 @@ pub struct BossStages {
     pub lone_reach_ticks: u64,
     pub reach_spares_ticks: u64,
     pub reach_swipe: f64,
+    pub choristers: Vec<usize>,
+    pub hush_ticks: u64,
+    pub hush_all_ticks: u64,
+    pub few_hush_mult: f64,
+    pub saved_most: usize,
+    pub verse_ticks: u64,
+    pub verse_hit: f64,
+    pub verse_per_voice: f64,
 }
 
 /// Every hit is a share of the hero's max HP.

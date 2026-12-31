@@ -21,13 +21,14 @@ pub(super) struct Stages {
     pub(super) grief: sorrow::Grief,
     pub(super) storm: storm::Storm,
     pub(super) kept: kept::Kept,
+    pub(super) choir: choir::Choir,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -146,6 +147,11 @@ impl Battle {
         let share = t.stages.tune.holds_at.get(t.stages.at).copied().filter(|_| !last).unwrap_or(0.0);
         let f = &mut self.fighters[t.boss];
         f.holds_at = (f64::from(f.max_hp) * share).ceil() as i32;
+    }
+
+    /// A boss put on a skittish creature would run before its last stage was over.
+    pub(super) fn fights_in_stages(&self, i: usize) -> bool {
+        self.trial.as_ref().is_some_and(|t| t.boss == i && t.stages.now().is_some())
     }
 
     pub(super) fn at_its_least(&self, boss: usize) -> bool {

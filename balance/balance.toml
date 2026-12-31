@@ -4267,6 +4267,14 @@ reach_ticks = 35              # with its arm out
 lone_reach_ticks = 60
 reach_spares_ticks = 15       # a blow this late is let off
 reach_swipe = 0.10            # to whoever struck at the wrong time
+choristers = [1, 3, 3]        # beside the Choirmother, in each of her stages
+hush_ticks = 100              # a blow at one of them quiets it for this long...
+hush_all_ticks = 30           # ...and a blow at everybody quiets them all for this
+few_hush_mult = 1.8           # longer for a party of one or two
+saved_most = 3                # voices a hero can sing for her before a move is answered
+verse_ticks = 170             # from her breath to the last of it
+verse_hit = 0.06              # to all, if anybody is singing at the end of it...
+verse_per_voice = 0.08        # ...and for each voice
 
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial

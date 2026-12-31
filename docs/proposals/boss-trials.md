@@ -77,7 +77,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **rustfang** | `Plates`: every hero's plate up at once | Acts | yes | 18% to all |
 | **rustfang**, second stage | `Reach`: strike while its arm is out for a plate, and at no other time | Acts | no | a plate for it each time, and 10% to whoever struck too soon |
 | **rustfang**, third stage | `Patched`: as `Plates`, for as many as it is wearing | Acts | yes | 18% to all |
-| **choirmother** | `Wake`: a friend's blow on the hero she took | Channel | yes | She heals 8% |
+| **choirmother** | `Wake`: a friend's blow on the hero she took | Acts | yes | She heals 8% |
+| **choirmother**, second stage | `Duet`: the same, before the hero has sung for her too often | Acts | yes | She heals 8%, and keeps the voices |
+| **choirmother**, third stage | `Verse`: nobody singing as the breath ends | Acts | no | 6% to all, and 10% for each voice |
 | **pyrewarden** | `RefrainStrikes`: do not strike it, and guard once | Channel | yes | 12% to all per strike, and per hero who never guarded, to 35% |
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Channel | | 12% per sound to whoever made it, to 35% |
@@ -228,7 +230,7 @@ No new messages. Tokens ride `statuses`:
   | The Briar Lord, met again | The same thorns: green, then iron, then bone. The finger swings from hero to hero, and a beckoning hand draws light off the hero it wants | |
   | Gloamhound | The lights go out; each shade put down gives some back. In smoke, eyes open between the letters and one pair is red. At the last, all goes dark but one hero lit from behind | |
   | Rustfang | Browned, and cut into plates knocked out of true. In pieces, the plates lie on the floor and an arm comes down for them | The plates jump |
-  | Choirmother | A warm dream, seen double | |
+  | Choirmother | A warm dream, seen double. With a hero singing for her, a stave runs from her to them; at the last it all goes pale, and a light stands on each Chorister still singing | |
   | Pyrewarden | Heat haze and embers, more for every blow he is fed | |
   | Sepulcher | Moonlight and rising mist | |
   | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him | |

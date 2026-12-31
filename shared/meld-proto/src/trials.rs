@@ -85,10 +85,16 @@ pub enum Watch {
     Reach,
     /// As `Plates`, for as many as it is wearing.
     Patched,
+    /// As `Wake`, but the hero she has taken sings for her, and each of their turns is a voice she
+    /// keeps.
+    Duet,
+    /// One breath. As it ends, every voice still singing is let go at once ([`BARE_TOKEN`] is on
+    /// each). A blow at one hushes it for a while.
+    Verse,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 26] = [
+    pub const ALL: [Watch; 28] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -115,6 +121,8 @@ impl Watch {
         Watch::Prey,
         Watch::Reach,
         Watch::Patched,
+        Watch::Duet,
+        Watch::Verse,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -146,6 +154,8 @@ impl Watch {
             Watch::Prey => "prey",
             Watch::Reach => "reach",
             Watch::Patched => "patched",
+            Watch::Duet => "duet",
+            Watch::Verse => "verse",
         }
     }
 
@@ -182,6 +192,11 @@ impl Watch {
         }
     }
 
+    /// It has taken a hero over, and a friend's blow brings them back.
+    pub fn takes_a_hero(self) -> bool {
+        matches!(self, Watch::Wake | Watch::Duet)
+    }
+
     /// Its bodies stand unhurt until it closes.
     pub fn bodies_are_proof(self) -> bool {
         matches!(self, Watch::Bare | Watch::Pods | Watch::Among)
@@ -193,7 +208,7 @@ impl Watch {
 
     /// Settled when the window ends.
     pub fn runs_to_the_end(self) -> bool {
-        matches!(self, Watch::RefrainStrikes | Watch::Silence | Watch::Echo)
+        matches!(self, Watch::RefrainStrikes | Watch::Silence | Watch::Echo | Watch::Verse)
     }
 }
 
@@ -254,14 +269,14 @@ pub struct Trial {
 impl Trial {
     /// That hero wears `trial_mark`.
     pub fn names_a_hero(&self) -> bool {
-        matches!(self.watch, Watch::Marked | Watch::Wake | Watch::Wavers | Watch::Hands | Watch::Wings | Watch::Prey)
+        matches!(self.watch, Watch::Marked | Watch::Wake | Watch::Duet | Watch::Wavers | Watch::Hands | Watch::Wings | Watch::Prey)
             || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked | Missed::CrushesTheMarked)
     }
 
-    /// The hero a `Wake` takes only sways while the boss sings. A boss that keeps acting puts
-    /// them to work on their friends.
+    /// The hero a `Wake` takes only sways, for a boss that sings. Any other puts them to work on
+    /// their friends.
     pub fn turns_the_taken(&self) -> bool {
-        self.watch == Watch::Wake && self.mode == Mode::Acts
+        self.watch == Watch::Wake && self.mode == Mode::Acts && builds(self.boss) != Some(Built::Voices)
     }
 }
 
@@ -308,6 +323,9 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "rustfang", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "rustfang", look: Some("bare"), line: "Its plates are all over the floor", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "rustfang", look: Some("welded"), line: "It burns hot enough to weld", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "choirmother", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "choirmother", look: Some("gilt"), line: "The statues open their mouths", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "choirmother", look: Some("white"), line: "There is nothing left of her but song", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
@@ -336,13 +354,24 @@ pub enum Built {
     Shades,
     /// What it wears. It has all of them until its first stage ends, and then those it picks up.
     Plates,
+    /// Her choir, but for those that have been hushed, and what a hero has sung for her.
+    Voices,
 }
 
 pub fn builds(boss: &str) -> Option<Built> {
     match boss {
         "gloamhound" => Some(Built::Shades),
         "rustfang" => Some(Built::Plates),
+        "choirmother" => Some(Built::Voices),
         _ => None,
+    }
+}
+
+/// The kind of body a boss has by it: what a move of its calls, or what it builds up.
+pub fn bodies_of(boss: &str) -> Option<Bodies> {
+    match builds(boss) {
+        Some(Built::Voices) => Some(Bodies { name: "Chorister", count: 3, acts: false }),
+        _ => trials_of(boss).find_map(|t| t.bodies),
     }
 }
 
@@ -550,8 +579,8 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "choirmother",
-        opens: Opens::Every,
-        mode: Mode::Channel,
+        opens: Opens::Stage(1),
+        mode: Mode::Acts,
         watch: Watch::Wake,
         shell: true,
         missed: Missed::HealsTheBoss,
@@ -560,6 +589,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "She begins to sing",
         answered_text: "Her voice breaks",
         missed_text: "Her own song mends her",
+    },
+    Trial {
+        boss: "choirmother",
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
+        watch: Watch::Duet,
+        shell: true,
+        missed: Missed::HealsTheBoss,
+        bodies: None,
+        quick: false,
+        tell: "Something sings through {hero}",
+        answered_text: "The words go out of {hero}",
+        missed_text: "They sing it to the end together",
+    },
+    Trial {
+        boss: "choirmother",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Verse,
+        shell: false,
+        missed: Missed::HitsAll,
+        bodies: None,
+        quick: false,
+        tell: "The whole choir breathes in with her",
+        answered_text: "There is nobody left to sing it",
+        missed_text: "Every voice lets go at once",
     },
     Trial {
         boss: "pyrewarden",
@@ -988,8 +1043,9 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Reach => Answer::HoldFire,
         Watch::Plates | Watch::Patched if guarded => Answer::Strike,
         Watch::Plates | Watch::Patched => Answer::Defend,
-        Watch::Wake if marked => Answer::Defend,
-        Watch::Wake => Answer::StrikeTheTaken,
+        Watch::Wake | Watch::Duet if marked => Answer::Defend,
+        Watch::Wake | Watch::Duet => Answer::StrikeTheTaken,
+        Watch::Verse => Answer::StrikeTheBare,
         Watch::Brace if marked => Answer::Defend,
         Watch::Brace => Answer::Strike,
         Watch::Bare | Watch::Pods => Answer::StrikeTheBare,
@@ -1028,7 +1084,7 @@ mod tests {
                 Prey => (false, false, true),
                 Breath | Timing | Feed | Echo | Wings | Among | Reach => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
-                Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley => (false, false, false),
+                Wake | Duet | Verse | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley => (false, false, false),
             };
             assert!(!w.bars(Tell::Jaws), "{w:?}");
             assert_eq!(w.bars(Tell::Plates), plates, "{w:?}");

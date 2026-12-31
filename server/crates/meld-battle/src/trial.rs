@@ -37,7 +37,7 @@ pub(super) struct TrialState {
 
 pub(super) struct Open {
     pub(super) row: &'static Trial,
-    began_at: u64,
+    pub(super) began_at: u64,
     pub(super) ends_at: u64,
     /// Tick: a `Timing` boss cracks, or a `Breath` is drawn and held.
     pub(super) turns_at: u64,
@@ -126,6 +126,14 @@ impl Order<'_> {
             Kind::Blow
         } else {
             Kind::Neither
+        }
+    }
+
+    pub(super) fn at_everybody(&self, psyker: bool) -> bool {
+        use meld_proto::skills::{target_of, Target};
+        match self.ability(psyker) {
+            Some(key) => target_of(key) == Target::AllEnemies,
+            None => self.action == BattleActionKind::Item && self.strikes(psyker, ""),
         }
     }
 
@@ -267,7 +275,7 @@ impl Battle {
             }
             (1.0 + t.tune.grudge_wrath * held) * self.dying_power(t.boss) * self.grief_power(t.boss) * self.built_power(t.boss)
         } else if open.is_some_and(|o| o.bodies.contains(&i)) || t.stages.kept.bodies.contains(&i) {
-            if open.is_some_and(|o| o.row.watch.bodies_are_proof()) || self.focused_elsewhere(i) {
+            if open.is_some_and(|o| o.row.watch.bodies_are_proof()) || self.is_of_the_choir(i) || self.focused_elsewhere(i) {
                 0.0
             } else if self.sweeping() {
                 t.tune.body_splash_mult
@@ -351,6 +359,9 @@ impl Battle {
             return;
         }
         self.note_again(i, order.as_ref(), res);
+        if let Some(order) = &order {
+            self.quiet_the_choir(i, order);
+        }
         let guards = order.as_ref().is_some_and(|o| o.action == BattleActionKind::Defend);
         let Some(t) = self.trial.as_mut() else { return };
         let boss = t.boss;
@@ -432,7 +443,7 @@ impl Battle {
                 hurts = if landed && strikes { tune.plate_bounce } else { 0.0 };
                 0.0
             }
-            Watch::Wake => f64::from(guards && alone && mark == Some(i)),
+            Watch::Wake | Watch::Duet => f64::from(guards && alone && mark == Some(i)),
             Watch::Brace if guards && alone && mark == Some(i) => {
                 self.opened().map_or(0.0, |o| o.need) / f64::from(tune.lone_braces.max(1))
             }
@@ -473,6 +484,7 @@ impl Battle {
             | Watch::Wings
             | Watch::Prey
             | Watch::Reach
+            | Watch::Verse
             | Watch::Volley => 0.0,
         };
         let offends = match watch {
@@ -524,7 +536,7 @@ impl Battle {
 
     /// Lost in a `Wake` song: its turns are spent swaying while anybody else could wake it.
     pub(super) fn trial_taken(&self, i: usize) -> bool {
-        self.opened().is_some_and(|o| o.row.watch == Watch::Wake && o.mark == Some(i))
+        self.opened().is_some_and(|o| o.row.watch.takes_a_hero() && o.mark == Some(i))
             && self.others_can_answer(i)
     }
 
@@ -543,7 +555,7 @@ impl Battle {
 
     /// A Psyker has no plain blow, so an offensive Focus sent at the taken hero is one.
     pub(super) fn trial_wakes(&self, i: usize, order: &Order) -> Option<usize> {
-        let mark = self.opened().filter(|o| o.row.watch == Watch::Wake)?.mark?;
+        let mark = self.opened().filter(|o| o.row.watch.takes_a_hero())?.mark?;
         let aim = order.aim(self.fighters[i].focus_max > 0)?;
         (mark != i && self.idx(aim) == Some(mark)).then_some(mark)
     }
@@ -678,7 +690,8 @@ impl Battle {
             Watch::Marked => tune.marked_window_ticks,
             Watch::Plates | Watch::Patched => tune.plates_window_ticks,
             Watch::Reach => (t_stages.reach_rest_ticks + t_stages.lone_reach_ticks) * (t_stages.reaches as u64 + 1),
-            Watch::Wake => tune.wake_window_ticks,
+            Watch::Wake | Watch::Duet => tune.wake_window_ticks,
+            Watch::Verse => t_stages.verse_ticks,
             Watch::RefrainStrikes | Watch::Silence => tune.refrain_window_ticks,
             Watch::Timing => tune.fold_ticks + tune.crack_ticks,
             Watch::Breath => tune.breath_draw_ticks + tune.breath_hold_ticks,
@@ -887,6 +900,8 @@ impl Battle {
     /// Called as each turn and tick ends.
     pub(super) fn settle_trial(&mut self, events: &mut Vec<Event>) {
         self.pass_lights();
+        self.the_choir_comes_in();
+        self.the_choir_breathes_in();
         self.come_home(events);
         self.move_the_finger(events);
         self.loose_the_thorns(events);
@@ -927,7 +942,8 @@ impl Battle {
                 have >= want && self.tick_count >= o.began_at + t.stages.tune.breath_ticks
             }
             Watch::Reach => o.reach.over(&t.stages.tune) && o.reach.lost == 0,
-            Watch::Marked | Watch::Wake | Watch::Brace => o.done >= o.need,
+            Watch::Marked | Watch::Wake | Watch::Duet | Watch::Brace => o.done >= o.need,
+            Watch::Verse => over && self.singing().is_empty(),
             // Capped at what the standing heroes could give.
             Watch::Prey => o.hunt.over && !o.hunt.lost && o.hunt.missed == 0,
             Watch::Bare | Watch::Among => o.done >= o.need.min(self.blows_wanted(o, &t.tune, up)),
@@ -969,7 +985,7 @@ impl Battle {
                 let f = &self.fighters[m];
                 let helpless = match row.watch {
                     Watch::Marked | Watch::Brace | Watch::Wavers => !self.can_answer(m),
-                    Watch::Wake => f.fade.is_some(),
+                    Watch::Wake | Watch::Duet => f.fade.is_some(),
                     _ => false,
                 };
                 !f.alive || f.away || helpless
@@ -989,7 +1005,7 @@ impl Battle {
             self.takes_the_rest(&o);
         }
         let kept = self.kept();
-        let falls = if self.builds().is_none() { &o.bodies } else if answered { &kept } else { &Vec::new() };
+        let falls = if self.builds().is_none() { &o.bodies } else if answered && !self.choir() { &kept } else { &Vec::new() };
         let fallen = self.bodies_fall(falls);
         let as_ever = fights_as_he_always_did(&self.fighters[boss].boss_kind);
         let res = if answered && self.fighters[boss].alive {
@@ -1001,6 +1017,7 @@ impl Battle {
                 t.stages.storm.broken = true;
                 t.stages.kept.plates = 0;
             }
+            self.the_choir_stops();
             if let Some(t) = self.trial.as_mut().filter(|_| !as_ever) {
                 // A colossus cracked early stays open to the end of its window.
                 let owed = if row.watch == Watch::Timing { o.ends_at } else { 0 };
@@ -1114,6 +1131,10 @@ impl Battle {
                 o.mark.map_or_else(Vec::new, |i| self.trial_hit(i, tune.crush_hit))
             }
             Missed::HitsAll => {
+                if o.row.watch == Watch::Verse {
+                    let share = (self.verse_hit() * dearer).min(tune.miss_max);
+                    return heroes.into_iter().flat_map(|i| self.trial_hit(i, share)).collect();
+                }
                 let stance = self.trial.as_ref().map(|t| t.stance.clone()).unwrap_or_default();
                 let mut effects = Vec::new();
                 for i in heroes {
@@ -1237,6 +1258,9 @@ impl Battle {
         for hero in &t.stages.roses {
             wanted.entry(*hero).or_default().push(trials::ROSE_TOKEN.to_string());
         }
+        for voice in self.singing() {
+            wanted.entry(voice).or_default().push(trials::BARE_TOKEN.to_string());
+        }
         for hero in &t.stages.grief.of {
             wanted.entry(*hero).or_default().push(trials::WEPT_TOKEN.to_string());
         }
@@ -1278,8 +1302,9 @@ impl Battle {
                     Some((to_go(held as f64, able.len() as f64).0, None))
                 }
                 Watch::Timing if early => None,
+                Watch::Verse => Some((self.singing().len() as f64 / self.kept().len().max(1) as f64, None)),
                 w if w.runs_to_the_end() => None,
-                Watch::Marked | Watch::Wake | Watch::Brace | Watch::Wavers => Some((to_go(o.done, need).0, None)),
+                Watch::Marked | Watch::Wake | Watch::Duet | Watch::Brace | Watch::Wavers => Some((to_go(o.done, need).0, None)),
                 Watch::Hands => Some((self.hands_unanswered(o).len() as f64 / 2.0, None)),
                 Watch::Volley => Some((o.hands.shots.len() as f64 / need.max(1.0), None)),
                 Watch::Chained => Some((to_go(o.done, need).0, None)),
@@ -1470,7 +1495,7 @@ pub(super) mod tests {
         f.statuses.iter().find_map(|s| s.strip_prefix(key).map(str::to_string))
     }
 
-    fn order(
+    pub(crate) fn order(
         battle: &mut Battle,
         id: &str,
         action: BattleActionKind,

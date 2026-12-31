@@ -32,11 +32,14 @@ mod sorrow;
 mod storm;
 mod kept;
 mod scrap;
+mod choir;
 mod gloam;
 #[cfg(test)]
 mod gloam_tests;
 #[cfg(test)]
 mod scrap_tests;
+#[cfg(test)]
+mod choir_tests;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -2415,6 +2418,7 @@ impl Battle {
                 continue;
             }
             if self.trial_taken(i) {
+                self.sings_along(i);
                 let upkeep = self.start_of_turn(i);
                 if !self.fighters[i].alive {
                     events.push(Event::Resolved(self.upkeep_only(i, upkeep)));
@@ -5560,7 +5564,7 @@ impl Battle {
             return Some(gone);
         }
         // Skittish creatures flee a losing battle instead of attacking.
-        if self.fighters[actor_i].flees && self.fighters[actor_i].fade.is_none() {
+        if self.fighters[actor_i].flees && self.fighters[actor_i].fade.is_none() && !self.fights_in_stages(actor_i) {
             let f = &self.fighters[actor_i];
             let low = (f.hp as f64) < (f.max_hp as f64) * self.creature_flee_hp_fraction;
             if low && f.max_hp > 0 {

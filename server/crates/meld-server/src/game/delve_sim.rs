@@ -861,7 +861,7 @@ impl<'a> Sim<'a> {
             };
             self.report.drunk += u32::from(order.0 == BattleActionKind::Item);
             // One a song has just taken is refused, and the song spends its turn.
-            let taken = asks(slot).is_some() && foes.iter().any(|f| trials::open_on(&f.statuses) == Some(Watch::Wake))
+            let taken = asks(slot).is_some() && foes.iter().any(|f| trials::open_on(&f.statuses).is_some_and(Watch::takes_a_hero))
                 && wears(slot, trials::MARK_TOKEN);
             if !self.submit(&battle_id, &mine_ids[slot], order) && !taken {
                 self.report.refused += 1;
@@ -1677,6 +1677,7 @@ impl Hero<'_> {
             Some("Pod") if self.garden && foe.statuses.iter().any(|s| s.starts_with(meld_proto::statuses::POD_TOKEN)) => return 1,
             Some("guest") if self.serves => return 0,
             Some("waiter") if self.serves => return 3,
+            Some("Chorister") => return 9,
             _ => {}
         }
         let held = foe.statuses.iter().any(|s| s == "cut_off" || s.starts_with("boss:"));

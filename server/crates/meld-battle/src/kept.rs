@@ -30,6 +30,7 @@ impl Battle {
         match self.builds() {
             Some(Built::Shades) => self.kept().len(),
             Some(Built::Plates) => self.plates_worn(),
+            Some(Built::Voices) => self.voices(),
             None => 0,
         }
     }
