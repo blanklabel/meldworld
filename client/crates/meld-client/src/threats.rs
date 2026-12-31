@@ -343,6 +343,10 @@ pub(crate) fn drive_threats(
                 fx.shake = fx.shake.max(0.45);
             }
         }
+        let met = |c: &CombatantView| c.statuses.iter().any(|s| s == meld_proto::abilities::TELL_MET_TOKEN);
+        if threat.ending == Ending::Not && battle.view(&threat.who).is_some_and(met) {
+            threat.ending = Ending::Shattered(0.0);
+        }
         threat.ending = threat.ending.older(time.delta_secs());
         let (Some(from), Some(to)) = (at(&threat.who), at(hero.as_deref().unwrap_or(&threat.who))) else {
             commands.entity(e).despawn();

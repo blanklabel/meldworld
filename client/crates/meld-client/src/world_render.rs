@@ -536,6 +536,7 @@ pub(crate) type GroundMat = ExtendedMaterial<StandardMaterial, GroundBiome>;
 /// the `boss:<key>` tags actually arriving on the wire.
 pub(crate) fn boss_keys() -> impl Iterator<Item = &'static str> {
     meld_proto::bosses::keys()
+        .filter(|k| meld_proto::bosses::remembered_as(k) == *k)
         .chain(meld_proto::bosses::LIEUTENANTS.iter().map(|(k, _, _)| *k))
         .chain(DUNGEON_SPRITES.iter().copied())
 }
@@ -555,7 +556,7 @@ use meld_proto::bosses::DUNGEON_SPRITES;
 /// sprite may be drawn only from the south — declaring such a clip as directional asks
 /// the loader for seven folders nobody made, which is 56 missing-asset errors a launch.
 pub(crate) fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
-    match key {
+    match meld_proto::bosses::remembered_as(key) {
         "gloamhound" => &[("walk", 8, true), ("attack", 8, true), ("howl", 8, true), ("pounce", 8, true)],
         "rustfang" => &[("walk", 8, true), ("attack", 8, true), ("slam", 8, true), ("overcharge", 8, true)],
         "choirmother" => &[("walk", 8, true), ("attack", 8, true), ("wail", 8, true), ("grasp", 8, true)],
@@ -1132,6 +1133,7 @@ impl WorldAssets {
     /// at distance 2000 reads as a worse Choirmother before it takes a turn.
     /// Applied as a material tint rather than new art — one boss, four moods.
     pub(crate) fn boss_frames(&self, key: &str) -> Option<CharacterFrames> {
+        let key = meld_proto::bosses::remembered_as(key);
         if !boss_keys().any(|k| k == key) {
             return None;
         }
@@ -5329,7 +5331,12 @@ mod creature_sprite_tests {
 
     #[test]
     fn every_boss_declares_each_clip_it_has_and_all_of_its_frames() {
-        for boss in names_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/bosses")) {
+        let later = |set: &String| {
+            let mut stages = meld_proto::trials::STAGES.iter().filter_map(|s| Some((s.boss, s.look?)));
+            stages.any(|(boss, look)| *set == format!("{}_{look}", meld_proto::bosses::remembered_as(boss)))
+        };
+        let sets = names_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/bosses"));
+        for boss in sets.into_iter().filter(|s| !later(s)) {
             declared_as_drawn(&format!("bosses/{boss}"), boss_clips(&boss), "south");
         }
     }

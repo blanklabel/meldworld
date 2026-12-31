@@ -103,6 +103,8 @@ is the human table of contents.
 - [`proposals/boss-trials.md`](proposals/boss-trials.md) — **Boss trials and arenas**
   (`FS-4`, `EW-0`): the timed test each delve boss puts to the party, what it costs to
   miss, and how the win rates measured.
+- [`proposals/boss-stages.md`](proposals/boss-stages.md) — **Boss stages** (DG-196, proposal): three
+  stages for every boss, and what each one builds to make itself stronger.
 - [`proposals/ometus-floor.md`](proposals/ometus-floor.md) — **Ometus's floor** (DG-100):
   the last floor of the game, where whatever you do happens again.
 - [`proposals/adventure-depth.md`](proposals/adventure-depth.md) — **Adventure depth**

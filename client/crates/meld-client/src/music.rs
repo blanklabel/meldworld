@@ -175,7 +175,7 @@ pub(crate) fn setup_music(mut commands: Commands, assets: Res<AssetServer>, volu
             .map(|b| (*b, assets.load(format!("music/dungeon_{b}.ogg"))))
             .collect(),
         battle: assets.load("music/battle.ogg"),
-        bosses: BOSSES.iter().map(|(key, _)| (*key, assets.load(format!("music/boss_{key}.ogg")))).collect(),
+        bosses: BOSSES.iter().map(|(key, _)| (*key, assets.load(format!("music/boss_{}.ogg", meld_proto::bosses::remembered_as(key))))).collect(),
         victory: assets.load("music/victory.ogg"),
         boss_victory: assets.load("music/victory_boss.ogg"),
     });
@@ -423,7 +423,7 @@ mod tests {
             assert!(tracks.iter().any(|(file, ..)| *file == format!("dungeon_{b}")), "{b}'s music is not held to its length");
         }
         for (key, _) in BOSSES {
-            assert!(tracks.iter().any(|(file, ..)| *file == format!("boss_{key}")), "{key} has no fight music");
+            assert!(tracks.iter().any(|(file, ..)| *file == format!("boss_{}", meld_proto::bosses::remembered_as(key))), "{key} has no fight music");
         }
         std::thread::scope(|s| {
             for (file, rate, secs) in tracks {

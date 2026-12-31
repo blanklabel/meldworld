@@ -2609,6 +2609,13 @@ by beating floor 10 with exactly the ones before it on. One whose `built` is fal
 yet and counts for nothing: set it when the condition does what it says. All of it is **off**
 (`[worldgen] delve_conditions_on`), and off means no player can tell it is there.
 
+**A BOSS'S FIGHT CAN HAVE STAGES** (`DG-197`, `trials::STAGES`, `meld_battle::stages`,
+`changing.rs`). Each has its own moves, look, weaknesses and abilities, and the boss keeps attacking
+and casting through all of them. The Briar Lord met again on the Underfold's floors 4 and 6 is
+`briarlord_returned`, never `briarlord`: the Sunken Garden's fight must not change (owner's rule), and
+`the_garden_fight_move_for_move` prints a number that moves if it did. His later looks are drawn by
+`make_briarlord_looks.py`; `MELD_BATTLE=1 MELD_WORDS=briarlord_returned[2|3|4][+showing|+change]` shows them.
+
 **THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
 him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The
 server says nothing of the crack until then, and what he leaves is hidden from every list
@@ -2628,8 +2635,9 @@ never put that song's own notes in.
 `DG-123`, `combat-atb.md`). Every ordinary creature winds up one heavy blow from level 1
 (`abilities::heavy_windup`), of one of four kinds (`Tell`): **jaws** want that hero to Defend,
 **plates** each stop one whole hit and break, an **eye** wants a crit, and a **swollen** creature wants leaving
-alone. A knock stops any of them. What no blow can stop, a boss's or the one after a stopped one, is
-told as jaws, so jaws always mean Defend. The rules are `meld_battle::tells` and the numbers
+alone. A knock stops any of them. A **boss** has all four, each on an ability of its own, and the answer
+only weakens its blow; answering its own move is what leaves it lying open (`DG-195`). The Sunken Garden's
+Briar Lord is left out of all of it, for good (`bosses::fights_as_he_always_did`). The rules are `meld_battle::tells` and the numbers
 `[windups]`; a new creature needs a kind, and `every_biome_asks_for_more_than_one_answer` holds the
 mix. Any hero's blow in the last quarter of the bar sends a creature back, once a turn, but never a
 boss. It is shown and never spelled out (owner's rule: obvious to look at, not told in words):
@@ -2948,6 +2956,9 @@ now, all through the one funnel `deny_gauge`:
   entry, so the variety falls out of the 52 kits already authored instead of a new field on
   all of them, and a boss whose scarcest entry is a self-heal comes back up and MENDS
   (`the_rarest_thing_in_a_boss_book_is_not_always_damage` holds the roster to that variety).
+  **A boss answers with the wind-up it has used least instead** (`Battle::rebuke`, `DG-195`): knocked
+  back every round, it had been using the same one of its four for 60 to 95% of a fight. Count them in
+  a played fight before saying a boss has variety.
   Armed only where a kit EXISTS, so the rule is universal while the effect stays a boss
   mechanic and nothing needs a flag saying it is one. It is **not a reaction** (this engine deliberately has none — the Psyker doc's Dampen/
   Static/Vent are left unbuilt rather than reinvented wearing the name): a flag consumed when

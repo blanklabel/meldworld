@@ -359,7 +359,7 @@ impl Sight {
                 )
             }
             Lesson::Boss => "A boss. Going near it starts the fight, so heal first. When it \
-                             prepares a big move the screen warns you: Defend before it lands."
+                             prepares a big move, answer the mark on the floor. You can't stop it, but it hits softer."
                 .into(),
             Lesson::Help => "Look, somebody is fighting that one all alone, and they're losing! \
                              Go and help them: walk into the creature and you're in the fight."

@@ -102,6 +102,19 @@ fn of(m: &Moment) -> Look {
         flare: Vec3::ZERO,
     };
     match m.kind {
+        // He is the thing to look at, so nothing goes out of focus.
+        Kind::Thorn if m.again > 0 => Look {
+            tint: [Vec3::new(0.90, 0.98, 0.80), Vec3::new(0.80, 0.94, 1.10), Vec3::new(1.12, 0.90, 0.84)][m.again.min(3) - 1],
+            saturation: [0.75, 0.55, 0.60][m.again.min(3) - 1],
+            blur: 0.004 * lost,
+            dark: 0.94,
+            light: mix(0.92, 0.80, near),
+            spot: boss.lerp(hero, 0.5),
+            radius: mix(0.52, 0.40, near),
+            spared: 1.0,
+            flare: Vec3::new(0.42, 0.03, 0.01) * lost,
+            ..plain
+        },
         Kind::Thorn => Look {
             tint: Vec3::new(0.84, 0.98, 0.72),
             saturation: 0.42,
@@ -430,6 +443,7 @@ mod tests {
             size: Vec2::new(1600.0, 900.0),
             boss: Some(Vec2::new(700.0, 240.0)),
             marked: Some(Vec2::new(1000.0, 640.0)),
+            again: 0,
         }
     }
 

@@ -4053,12 +4053,16 @@ foreseen_less = 0.25          # what he has seen the party do most is worth this
 # What answers each kind of wind-up (DG-123). Ticks are 100 ms. [TUNABLE]
 [windups]
 # An ordinary creature's hits this much harder than it says, for being so long in coming.
-hits = 2.0
+hits = 2.3
 # JAWS land this long after the turn of the hero they are for comes up, so there is always a
 # turn to guard in, up to a limit. A hero too slow for that is passed over for a quicker one.
 jaws_notice_ticks = 20
 jaws_ticks_max = 90
 jaws_guarded = 0.5               # of what a guard already leaves
+# A BOSS's wind-up cannot be stopped by answering it, only weakened (a knock still stops one).
+boss_hits = 2.0                  # an unanswered one hits this much harder than it says
+boss_answered = 0.6              # what lands of one that was answered; plates take it down to this
+boss_plates = 3                  # few, or a boss that cannot be stopped is untouchable half the fight
 # PLATES: each takes one blow whole, of any size, and its share off what is coming. One more for
 # every so many of the creature's levels, up to the most.
 plates = 3
@@ -4201,6 +4205,28 @@ greedy_feast = 3.0            # times what Slake heals from being struck too oft
 
 # Boss trials (FS-4, meld_proto::trials). A turn is 47-61 ticks at base speed and a player may
 # take 15 s over one. Hits are shares of the hero's max HP. [TUNABLE]
+# A boss whose fight has several stages (DG-197, docs/proposals/boss-stages.md).
+[boss_stages]
+ends_at = [0.75, 0.45]        # a stage ends once the boss is down to this share of its health...
+holds_at = [0.60, 0.38]       # ...and no blow takes it below this until the next has begun
+ends_after_moves = 2          # ...or its moves have come up this many times
+shows_within = 0.12           # the next look comes through this much health before the stage ends
+breath_ticks = 30             # it does nothing while it changes
+weak_mult = 1.75              # to what its new shape fears...
+tough_mult = 0.5              # ...and what it turns aside
+power_steps = 5               # one that gets stronger as it dies: a step for each this-many-th lost...
+power_per_step = 0.08         # ...each adding this to every blow it deals
+waver_after_ticks = 70        # the finger moves after this...
+waver_window_ticks = 130      # ...and closes this long after that
+hands_window_ticks = 180
+hand_hit = 0.20               # to each hero who gets their hand wrong
+volley_first_ticks = 60       # the first thorn...
+volley_quicker = 0.88         # ...and each one thrown back brings the next sooner by this...
+volley_least_ticks = 26       # ...to this
+volley_hit = 0.18             # to a hero with no guard up
+volley_return = 0.012         # of the boss's max HP, for each thrown back
+lone_volley = 3               # thorns for a hero alone, before any roses
+
 [boss_trials]
 first_ticks = 40              # earliest a boss may open its first trial
 every_ticks = 120             # from one trial closing to the next...
@@ -4250,6 +4276,8 @@ taught_floor = 0.3            # ...and never less than this, however often
 turned_hit = 0.12             # to a friend, from a hero turned against them
 quick_mult = 0.8              # of the window, for a move the last boss borrows
 shell_damage_mult = 0.5       # what a shelled boss takes of a blow
+open_ticks = 70               # an answered boss lies open this long, its gauge standing still...
+open_damage_mult = 1.75       # ...and takes this much more
 body_hp_share = 0.06          # of the boss's max HP, shared among the bodies it calls
 body_atk_share = 0.25         # a body that acts, of the boss's attack
 body_splash_mult = 0.25       # of an all-enemy blow, so a body falls to whoever aims at it

@@ -29,6 +29,9 @@ pub mod multiply;
 mod forms;
 mod room;
 mod tells;
+mod stages;
+#[cfg(test)]
+mod stages_tests;
 mod trial;
 #[cfg(test)]
 mod windup_tests;
@@ -435,6 +438,8 @@ pub struct Fighter {
     pub slow_floor: f64,
     /// Per-ability (pool index) tick at which it may be used again.
     ability_ready_at: HashMap<usize, u64>,
+    /// How often it has wound each one up.
+    wound_up: HashMap<usize, u32>,
     /// An in-flight telegraphed ability: (pool index, executes_at tick). While
     /// set the monster is channeling — its gauge is frozen and it takes no
     /// other turns until the cast lands.
@@ -451,6 +456,8 @@ pub struct Fighter {
     ready_tick: u64,
     alive: bool,
     fade: Option<Fade>,
+    /// No blow takes a boss below this before its last stage.
+    holds_at: i32,
     /// How many times this fighter has been put DOWN in this battle. It is counted
     /// where death actually happens — [`Battle::fall`] —
     /// rather than inferred at battle end from `hp == 0`, because the gear tax
@@ -626,6 +633,7 @@ impl Fighter {
             form: None,
             slow_floor: 0.0,
             ability_ready_at: HashMap::new(),
+            wound_up: HashMap::new(),
             channel: None,
             cut_off: false,
             timed_statuses: Vec::new(),
@@ -633,6 +641,7 @@ impl Fighter {
             ready_tick: 0,
             alive: hp > 0,
             fade: None,
+            holds_at: 0,
             falls: 0,
             damage_taken: 0,
             spoken_name: String::new(),
@@ -741,6 +750,9 @@ impl Fighter {
         if self.staggered {
             v.push("staggered".to_string());
         }
+        if self.channel.is_some_and(|w| w.met) {
+            v.push(meld_proto::abilities::TELL_MET_TOKEN.to_string());
+        }
         if self.phased {
             v.push(meld_proto::statuses::PHASED.to_string());
         }
@@ -836,7 +848,7 @@ impl Fighter {
         self.braced.hash(&mut h);
         self.staggered.hash(&mut h);
         self.phased.hash(&mut h);
-        self.channel.map(|w| w.told().map(|t| t.token())).hash(&mut h);
+        self.channel.map(|w| (w.told().map(|t| t.token()), w.met)).hash(&mut h);
         self.cut_off.hash(&mut h);
         self.surrounded.hash(&mut h);
         self.hunted.hash(&mut h);
@@ -5668,6 +5680,26 @@ impl Battle {
             .map(|(idx, _)| idx)
     }
 
+    /// A boss answers with the wind-up it has used least. Knocked back every round, one that always
+    /// answered with its rarest asked the same thing of a party all fight.
+    pub(crate) fn rebuke(&self, i: usize) -> Option<usize> {
+        let f = &self.fighters[i];
+        let rarest = self.signature_ability(i);
+        if f.boss_kind.is_empty() || meld_proto::bosses::fights_as_he_always_did(&f.boss_kind) {
+            return rarest;
+        }
+        let condition = f.condition();
+        let open = f.abilities.iter().enumerate().filter(|(idx, a)| {
+            a.telegraph_ticks > 0
+                && a.min_level <= f.level
+                && a.when.is_none_or(|w| condition >= Some(w))
+                && self.in_form(i, a)
+                && !self.trial_bars(i, *idx)
+        });
+        let least = open.min_by_key(|(idx, a)| (f.wound_up.get(idx).copied().unwrap_or(0), a.weight));
+        least.map(|(idx, _)| idx).or(rarest)
+    }
+
     fn take_monster_turn(&mut self, actor_i: usize, events: &mut Vec<Event>) -> Option<Resolution> {
         let now = self.tick_count;
         if let Some(late) = self.fighters[actor_i].late {
@@ -5709,9 +5741,13 @@ impl Battle {
         // and not gated on the cooldown: the cooldown is what paces a boss's own rhythm, and
         // this is the fight answering an interruption. Consumed whether or not it fires, so a
         // single knock buys a single rebuke.
-        if std::mem::take(&mut self.fighters[actor_i].rebuke_pending) {
-            if let Some(idx) = self.signature_ability(actor_i) {
-                return self.begin_ability(actor_i, idx, events);
+        if self.fighters[actor_i].rebuke_pending {
+            let idx = self.rebuke(actor_i);
+            if !idx.is_some_and(|idx| self.trial_bars(actor_i, idx)) {
+                self.fighters[actor_i].rebuke_pending = false;
+                if let Some(idx) = idx {
+                    return self.begin_ability(actor_i, idx, events);
+                }
             }
         }
         let (condition, level, has_pool) = {
@@ -5736,6 +5772,7 @@ impl Battle {
                         .unwrap_or(0)
                         <= now
                     && a.when.is_none_or(|w| condition >= Some(w))
+                    && !self.trial_bars(actor_i, *idx)
             })
             .map(|(idx, a)| {
                 let w = f64::from(a.weight.max(1));
@@ -5784,7 +5821,7 @@ impl Battle {
         self.fighters[actor_i]
             .ability_ready_at
             .insert(idx, self.tick_count + cooldown.max(0) as u64);
-        if telegraph > 0 {
+        if telegraph > 0 && !self.out_of_patience(actor_i) {
             self.reset_gauge(actor_i);
             self.start_wind_up(actor_i, idx);
             events.extend(self.wind_up_of(actor_i));
@@ -5853,6 +5890,7 @@ impl Battle {
         let aim = aim.filter(|t| self.there_at(*t, self.tick_count));
         let ability = self.fighters[actor_i].abilities[idx].clone();
         let mut effects = Vec::new();
+        let mut let_through = Vec::new();
         for eff in &ability.effects {
             let targets = match (eff.target, aim) {
                 (AbilityTarget::SingleEnemy, Some(t)) => vec![t],
@@ -5863,6 +5901,7 @@ impl Battle {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
                     let ty = eff.damage_type.unwrap_or(DamageType::None);
                     for t in targets {
+                        let_through.push(self.answered_share(t));
                         let raw = self.what_lands(raw, t);
                         if self.fighters[t].alive {
                             effects.extend(self.apply_ability_damage(t, raw, ty));
@@ -5872,6 +5911,7 @@ impl Battle {
                 AbilityEffectKind::Heal => {
                     let raw = self.scaled_amount(actor_i, eff.scaling_base, eff.coefficient);
                     let raw = self.trial_tires(actor_i, raw);
+                    let raw = (f64::from(raw) * self.share_of_all(actor_i, &let_through)).round() as i32;
                     for t in targets {
                         if self.fighters[t].alive {
                             effects.extend(self.apply_heal(t, raw));
@@ -5883,6 +5923,12 @@ impl Battle {
                     let delta = eff.coefficient.unwrap_or(0.0);
                     for t in targets {
                         if !self.fighters[t].alive || self.warded.contains(&t) {
+                            continue;
+                        }
+                        let own = t == actor_i || !self.hostile_to(actor_i, t);
+                        let share = if own { self.share_of_all(actor_i, &let_through) } else { self.answered_share(t) };
+                        let delta = delta * share;
+                        if delta == 0.0 {
                             continue;
                         }
                         let f = &mut self.fighters[t];
@@ -5909,7 +5955,7 @@ impl Battle {
                     }
                     let until = self.tick_count + dur;
                     for t in targets {
-                        if !self.fighters[t].alive || self.warded.contains(&t) {
+                        if !self.fighters[t].alive || self.warded.contains(&t) || !self.takes_hold(t) {
                             continue;
                         }
                         let f = &mut self.fighters[t];
@@ -5936,7 +5982,7 @@ impl Battle {
                         continue;
                     };
                     for t in targets {
-                        if !self.fighters[t].alive || self.warded.contains(&t) {
+                        if !self.fighters[t].alive || self.warded.contains(&t) || !self.takes_hold(t) {
                             continue;
                         }
                         // Only players carry stealable goods; the server applies
@@ -5977,6 +6023,14 @@ impl Battle {
                 None
             },
             effects,
+        }
+    }
+
+    /// How much of a wind-up was let through, over everybody it struck.
+    fn share_of_all(&self, caster: usize, struck: &[f64]) -> f64 {
+        match struck.len() {
+            0 => self.answered_share(caster),
+            n => struck.iter().sum::<f64>() / n as f64,
         }
     }
 
@@ -6653,7 +6707,8 @@ impl Battle {
             .get(&ty)
             .copied()
             .unwrap_or(1.0)
-            * self.form_modifier(target_i, ty);
+            * self.form_modifier(target_i, ty)
+            * self.stage_modifier(target_i, ty);
         let flag = if m > 1.0 {
             ModifierFlag::Weak
         } else if m < 0.0 {
@@ -7664,7 +7719,8 @@ impl Battle {
         t.damage_taken += hp_loss;
         let wakes = t.kind != CombatantKind::Player && hp_loss > 0;
         let overkill = hp_loss - t.hp;
-        let begins = t.alive && t.fade.is_none() && overkill >= 0;
+        let held = t.holds_at > 0;
+        let begins = t.alive && t.fade.is_none() && overkill >= 0 && !held;
         if t.alive && !begins {
             t.spend(hp_loss);
         }
@@ -7701,6 +7757,11 @@ impl Battle {
             );
         }
         effects
+    }
+
+    /// A boss nobody can beat would otherwise wind up its shell for as long as the last hero knocks it.
+    fn out_of_patience(&self, i: usize) -> bool {
+        self.fighters[i].unbeatable && self.tick_count as f64 * self.tick_ms > self.unbeatable_patience_ms as f64
     }
 
     /// How much harder a hero is hit the longer they stand against a boss nobody can beat.

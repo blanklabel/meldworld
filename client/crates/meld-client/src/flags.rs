@@ -296,7 +296,7 @@ pub(crate) fn fading_held() -> Option<f32> {
 }
 
 /// `MELD_WINDUP=<seconds>` or `<kind>:<seconds>` (`jaws`, `guarded`, `all`, `plates`, `eye`,
-/// `swell`): in the battle mockup, one creature is winding up and the other is about to act, so
+/// `swell`, or `open` for a boss lying open): in the battle mockup, one creature is winding up and the other is about to act, so
 /// `MELD_AIM=attack|skill` shows what a blow would do to each. The wind-up is held this many
 /// seconds from landing.
 pub(crate) fn windup_flag() -> Option<(String, f32)> {
@@ -356,7 +356,7 @@ pub(crate) fn shatter_flag() -> Option<(String, Option<f32>)> {
     ASKED.get_or_init(read).clone()
 }
 
-/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>][@<seconds>]`: loop a boss's
+/// DEV/QA `MELD_WORDS=<boss>[2][:answered|:missed][><hero id>][+<form>|showing|change][@<seconds>]`: loop a boss's
 /// words in the battle mockup. `2` is its second move, `+giant` its shape; `@` holds one moment. A `meld-words` file in
 /// `MELD_SHOT_CHANNEL` overrides it live.
 pub(crate) fn words_flag() -> Option<String> {

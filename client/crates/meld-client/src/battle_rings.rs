@@ -558,6 +558,9 @@ pub(crate) fn ring_follows_body<R: Component + AtTheFeetOf>(
 /// A creature's condition is its pool's colour, never a word. `POOL_LIFE` mirrors the
 /// shader's `LIFE`.
 pub(crate) fn pool_rgb(statuses: &[String]) -> Vec3 {
+    if statuses.iter().any(|s| s == meld_proto::trials::OPEN_TOKEN) {
+        return POOL_OPEN;
+    }
     use meld_proto::abilities::Condition;
     let has = |c: Condition| statuses.iter().any(|s| s == c.token());
     if has(Condition::Extremis) {
@@ -569,6 +572,7 @@ pub(crate) fn pool_rgb(statuses: &[String]) -> Vec3 {
     }
 }
 
+pub(crate) const POOL_OPEN: Vec3 = Vec3::new(1.0, 0.97, 0.9);
 pub(crate) const POOL_LIFE: Vec3 = Vec3::new(0.16, 0.86, 0.36);
 pub(crate) const POOL_INJURED: Vec3 = Vec3::new(0.95, 0.85, 0.18);
 pub(crate) const POOL_EXTREMIS: Vec3 = Vec3::new(1.0, 0.52, 0.08);

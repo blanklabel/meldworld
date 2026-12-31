@@ -1377,6 +1377,7 @@ pub(crate) fn drive_battle_facing(
             Some(c) if crate::allfather::is_him(c) => Stance::Stand,
             Some(c) if growing_back(&battle, c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
+            Some(c) if c.statuses.iter().any(|s| s == meld_proto::trials::OPEN_TOKEN) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
         };
@@ -3920,6 +3921,10 @@ pub(crate) fn condition_tint(statuses: &[String]) -> Option<(Color, &'static str
     let num = |p: &str| {
         statuses.iter().find_map(|s| s.strip_prefix(p).and_then(|n| n.parse::<i32>().ok()))
     };
+    // A boss lying open is the thing to act on, whatever else it wears.
+    if has(meld_proto::trials::OPEN_TOKEN) {
+        return Some((Color::srgb(1.0, 0.86, 0.35), "open")); // bright gold
+    }
     // Afflictions first: what is being done to you outranks what is helping you. A wasting
     // leads them all, because only a teammate can answer it.
     if has("wasting") {
@@ -4124,6 +4129,9 @@ pub(crate) fn status_effects(statuses: &[String]) -> Vec<(&'static str, &'static
     // Debuffs first (the ones you most need to notice), then buffs.
     // A blazed target takes more from EVERY ally, so it has to be visible on the creature
     // — the whole value of the Explorer's opener is the party knowing where to swing.
+    if has(meld_proto::trials::OPEN_TOKEN) {
+        v.push(("ail_open", "Lies open"));
+    }
     if has("marked") {
         v.push(("ail_blazed", "Blazed"));
     }

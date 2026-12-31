@@ -624,8 +624,11 @@ impl<'a> Sim<'a> {
                             }
                             self.count_moves(r.effects.iter().filter_map(|e| e.status.as_deref()));
                         }
-                        BattleEvent::TelegraphStarted { combatant_id, target_id: Some(t), .. } => {
-                            self.wound_up_for.insert(combatant_id.clone(), t.clone());
+                        BattleEvent::TelegraphStarted { combatant_id, target_id, .. } => {
+                            match target_id {
+                                Some(t) => self.wound_up_for.insert(combatant_id.clone(), t.clone()),
+                                None => self.wound_up_for.remove(combatant_id),
+                            };
                         }
                         _ => {}
                     }
@@ -841,7 +844,7 @@ impl<'a> Sim<'a> {
                     && foes.iter().any(|f| {
                         f.hp > 0
                             && wound_up(f) == Some(Tell::Jaws)
-                            && self.wound_up_for.get(&f.combatant_id) == Some(&mine[slot].combatant_id)
+                            && self.wound_up_for.get(&f.combatant_id).is_none_or(|t| *t == mine[slot].combatant_id)
                     }),
             };
             let order = if let Some(stance) = self.player.auto {

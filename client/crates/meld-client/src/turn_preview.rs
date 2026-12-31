@@ -53,7 +53,9 @@ pub(crate) fn after_blow(c: &CombatantView, knock: Option<f32>, (from, loss): (f
     let knock = knock.filter(|_| !steady(c));
     if broken(c).is_some() {
         let last_plate = Told::read(&c.statuses).is_some_and(|t| t.tell == Tell::Plates && t.left == 1);
-        return if knock.is_some() || last_plate { After::Stopped } else { After::Same };
+        // A boss's blow still lands with every plate off.
+        let boss = c.statuses.iter().any(|s| s.starts_with("boss:"));
+        return if knock.is_some() || last_plate && !boss { After::Stopped } else { After::Same };
     }
     let start = c.gauge as f32;
     let mut g = (start - knock.unwrap_or(0.0)).max(0.0);

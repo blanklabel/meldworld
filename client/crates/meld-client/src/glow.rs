@@ -85,30 +85,35 @@ impl Glow {
 /// A frame of art with everything that does not burn painted black, by the frame.
 #[derive(Resource, Default)]
 pub struct GlowMasks {
-    masks: HashMap<AssetId<Image>, Handle<Image>>,
+    masks: HashMap<AssetId<Image>, (Handle<Image>, u32)>,
     black: Option<Handle<Image>>,
+    now: u32,
 }
 
 impl GlowMasks {
-    /// Black until the frame itself has loaded: a body with no emissive picture at all would
+    pub fn next_frame(&mut self) {
+        self.now = self.now.wrapping_add(1);
+    }
+
+    /// Black until the mask is ready: a body with no emissive picture at all would
     /// be lit flat across its whole quad.
     pub fn of(&mut self, frame: &Handle<Image>, glow: &Glow, images: &mut Assets<Image>) -> Handle<Image> {
-        if let Some(m) = self.masks.get(&frame.id()) {
-            return m.clone();
+        match self.masks.get(&frame.id()) {
+            Some((m, since)) if self.now.wrapping_sub(*since) >= crate::poses::SETTLES => return m.clone(),
+            Some(_) => {}
+            None => {
+                if let Some(mask) = images.get(frame).and_then(|i| mask(i, glow)) {
+                    self.masks.insert(frame.id(), (images.add(mask), self.now));
+                }
+            }
         }
-        let Some(mask) = images.get(frame).and_then(|i| mask(i, glow)) else {
-            return self
-                .black
-                .get_or_insert_with(|| {
-                    let size = Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
-                    let format = TextureFormat::Rgba8UnormSrgb;
-                    images.add(Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], format, RenderAssetUsages::RENDER_WORLD))
-                })
-                .clone();
-        };
-        let mask = images.add(mask);
-        self.masks.insert(frame.id(), mask.clone());
-        mask
+        self.black
+            .get_or_insert_with(|| {
+                let size = Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+                let format = TextureFormat::Rgba8UnormSrgb;
+                images.add(Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], format, RenderAssetUsages::RENDER_WORLD))
+            })
+            .clone()
     }
 }
 

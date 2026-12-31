@@ -62,8 +62,12 @@ fn creature(battle: &Battle) -> &Fighter {
 }
 
 fn hit(battle: &mut Battle, amount: i32, crit: bool) -> Resolution {
-    let m = battle.idx("m").unwrap();
     let h = battle.idx("h0").unwrap();
+    hit_by(battle, h, amount, crit)
+}
+
+fn hit_by(battle: &mut Battle, h: usize, amount: i32, crit: bool) -> Resolution {
+    let m = battle.idx("m").unwrap();
     battle.active_actor = Some(h);
     let mut effects = battle.apply_damage(m, amount);
     battle.active_actor = None;
@@ -303,13 +307,16 @@ fn a_held_focus_does_not_burst_it_and_a_new_order_does() {
 }
 
 #[test]
-fn what_no_blow_can_stop_is_drawn_as_jaws() {
+fn only_a_creatures_next_wind_up_after_a_stopped_one_turns_to_jaws() {
     for tell in Tell::ALL {
         let mut boss = facing(1, tell);
         let m = boss.idx("m").unwrap();
-        boss.fighters[m].boss_kind = "briarlord".into();
-        wind_up(&mut boss);
-        assert_eq!(told(&boss).map(|t| t.tell), Some(Tell::Jaws), "a boss's {tell:?}");
+        for (kind, says) in [("rustfang", tell), ("briarlord", Tell::Jaws)] {
+            boss.fighters[m].boss_kind = kind.into();
+            wind_up(&mut boss);
+            assert_eq!(told(&boss).map(|t| t.tell), Some(says), "{kind}'s {tell:?}");
+            boss.fighters[m].channel = None;
+        }
 
         let mut next = facing(1, tell);
         next.fighters[m].gauge_guard_turns = 2;
@@ -508,4 +515,64 @@ fn a_bar_is_never_shown_full_before_an_order_will_be_taken() {
         }
     }
     assert!(taken > 4);
+}
+
+#[test]
+fn answering_a_boss_weakens_its_wind_up_and_never_stops_it() {
+    for tell in [Tell::Jaws, Tell::Plates, Tell::Eye, Tell::Swell] {
+        let mut taken = [0, 0];
+        for answer in [false, true] {
+            let mut battle = facing(4, tell);
+            let m = battle.idx("m").unwrap();
+            battle.fighters[m].boss_kind = "nobody".into();
+            for _ in 0..3 {
+                let (_, target) = wind_up(&mut battle);
+                match tell {
+                    Tell::Jaws if answer => {
+                        let t = battle.idx(target.as_deref().expect("it names somebody")).unwrap();
+                        battle.fighters[t].defending = true;
+                    }
+                    Tell::Plates | Tell::Eye if answer => {
+                        for h in 0..4 {
+                            battle.plates_hit.clear();
+                            hit_by(&mut battle, h, 1, true);
+                        }
+                    }
+                    Tell::Swell if !answer => {
+                        hit(&mut battle, 1, false);
+                    }
+                    _ => {}
+                }
+                let at = creature(&battle).channel.expect("it is still coming").lands_at;
+                let took: i32 = let_it_land(&mut battle, at).iter().sum();
+                assert!(took > 0, "{tell:?} answered {answer}: it never landed");
+                assert!(!creature(&battle).staggered && creature(&battle).channel.is_none(), "{tell:?}");
+                taken[usize::from(answer)] += took;
+                battle.fighters.iter_mut().for_each(|f| (f.hp, f.defending, f.braced) = (f.max_hp, false, false));
+            }
+        }
+        assert!(taken[1] < taken[0], "{tell:?}: {} answered, {} not", taken[1], taken[0]);
+    }
+}
+
+#[test]
+fn a_boss_knocked_back_again_and_again_answers_with_each_wind_up_in_turn() {
+    for (kind, uses) in [("rustfang", 4), ("briarlord", 1), ("", 1)] {
+        let mut battle = facing(4, Tell::Plates);
+        let m = battle.idx("m").unwrap();
+        battle.fighters[m].boss_kind = kind.into();
+        battle.fighters[m].abilities = Tell::ALL
+            .into_iter()
+            .zip(1..)
+            .map(|(tell, weight)| MonsterAbility { tell: Some(tell), weight, ..blow(5) })
+            .collect();
+        let mut used = std::collections::HashSet::new();
+        for _ in 0..8 {
+            let i = battle.rebuke(m).expect("it answers");
+            used.insert(i);
+            battle.start_wind_up(m, i);
+            battle.fighters[m].channel = None;
+        }
+        assert_eq!(used.len(), uses, "{kind:?}");
+    }
 }

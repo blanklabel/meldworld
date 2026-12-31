@@ -115,6 +115,7 @@ cond_journey
 cond_carry
 cond_not_naive
 cond_only_reds
+ail_open
 ail_blazed
 ail_hunted
 ail_no_cover

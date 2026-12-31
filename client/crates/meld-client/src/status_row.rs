@@ -334,6 +334,7 @@ fn does(kind: &str, statuses: &[String]) -> String {
             return format!("Has eaten {now} of {of} courses. Each one heals it and makes its blow worse.");
         }
         "ail_greedy" => "You took too much from his table, so he heals more.",
+        "ail_open" => "Stands helpless, and every blow on it lands far harder.",
         "ail_blazed" => "Takes more damage from everyone.",
         "ail_no_cover" => "Enemies on more than one side. The back row takes blows in full, and those behind hit harder.",
         "ail_distracted" => "Misses more often, and the party can get away.",
@@ -493,7 +494,7 @@ mod tests {
             "web", "marked", "distracted", "hasted", "poison", "wasting", "burn", "barrier:5", "regen:3", "evasion:20",
             "row:back", "surrounded", "braced", "steadied", "lit", "heat:1:3", "wound_up", "spored", "in_bloom",
             "again", "late:3/12", "undoes", "foreseen", "held", "plate:1:4", "served", "courses:2:3", "greedy",
-            "hunted",
+            "hunted", "trial_lies_open",
             "paralyzed", "frenzied", "confused", "dread", "blinded",
         ]
         .map(str::to_string);

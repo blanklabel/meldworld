@@ -42,6 +42,7 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_material::{MaterialNode, UiMaterial, UiMaterialKey};
 
+use meld_proto::trials::LOOK_TOKEN;
 use meld_client::glass;
 
 use meld_client::coats::Coats;
@@ -462,7 +463,7 @@ pub(crate) enum Ward {
 /// Which ring a combatant wears. **Staggered outranks held**: being wide open is the worse
 /// news and the one a player has to act on, and a fighter can be both at once.
 pub(crate) fn ward_of(c: &CombatantView) -> Ward {
-    if c.statuses.iter().any(|s| s == "staggered") {
+    if c.statuses.iter().any(|s| s == "staggered" || s == meld_proto::trials::OPEN_TOKEN) {
         Ward::Staggered
     } else if c.statuses.iter().any(|s| s == "pinned") {
         Ward::Held
@@ -572,7 +573,7 @@ pub(crate) fn cast_key(battle: &BattleData) -> u64 {
                 c.statuses
                     .iter()
                     .filter(|s| {
-                        ["class:", "boss:", "pack:", "form:"].iter().any(|t| s.starts_with(t))
+                        ["class:", "boss:", "pack:", "form:", LOOK_TOKEN].iter().any(|t| s.starts_with(t))
                     })
                     .map(String::as_str)
                     .collect(),
@@ -676,6 +677,9 @@ fn icon_image(wa: &WorldAssets, c: &CombatantView, coats: &mut Coats, images: &m
     }
     if let Some(shape) = crate::allfather::icon(wa, c) {
         return (shape, true);
+    }
+    if let Some(look) = crate::changing::icon(wa, c) {
+        return (look, true);
     }
     if let Some((frames, ..)) = crate::boss_words::summoned_look(wa, &c.name, &c.id) {
         return (frames.idle[0].clone(), true);
