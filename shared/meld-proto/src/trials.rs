@@ -651,9 +651,9 @@ pub const TRIALS: &[Trial] = &[
         missed: Missed::PaidOnTheWay,
         bodies: Some(Bodies { name: "Penitent", count: 3, acts: false }),
         quick: false,
-        tell: "Kneel.",
+        tell: "He says kneel, and they kneel",
         answered_text: "Nobody is praying any more",
-        missed_text: "Amen",
+        missed_text: "And all of them say amen",
     },
     Trial {
         boss: "hollowbishop",

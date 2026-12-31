@@ -1,7 +1,8 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207), the Gloamhound (DG-209) and the Sepulcher (DG-213), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209), the Sepulcher (DG-213)
+> and the Hollow Bishop (DG-214), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -28,6 +29,8 @@ levels and gear). *Learns* ignores each move the first time it meets it.
 |---|---|---|---|---|
 | Sepulcher, floor 6 | before | 80 won, 0:49 | 78 won, 1:00 | 54 won |
 | | in stages | 78 won, 1:21 | 44 won, 2:25 | 0 won |
+| Hollow Bishop, floor 6 | before | 80 won, 0:59 | 80 won, 1:02 | 51 won |
+| | in stages | 80 won, 1:31 | 53 won, 1:50 | 6 won |
 
 ## The shape of every fight
 
@@ -186,7 +189,7 @@ and fights.
 | | |
 |---|---|
 | **1. The sermon** | As now: make no sound. |
-| **2. The congregation** | *"Kneel."* The Penitents come in. There is no right answer: leave them and his spells grow, or wake them and fight more of them. In a sermon, their blows wake nobody. |
+| **2. The congregation** | *"He says kneel, and they kneel."* The Penitents come in. There is no right answer: leave them and his spells grow, or wake them and fight more of them. In a sermon, their blows wake nobody. |
 | **3. The bowl** | *"He has come to collect."* He drinks whoever is still kneeling, one at a time, and each makes his next great spell bigger. Anyone on their feet he cannot drink. A hero who has been loud all fight is asked to kneel as well, and must guard to refuse. |
 
 ### Ironmaw

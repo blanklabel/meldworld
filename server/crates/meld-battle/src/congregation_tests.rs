@@ -117,7 +117,7 @@ fn he_drinks_whoever_is_still_kneeling_one_after_another() {
     let mut battle = collecting(4);
     let (kneeling, _) = flock(&battle);
     let first = id(&battle, kneeling[0]);
-    assert_eq!(wearing(&battle, trials::BARE_TOKEN), [first.clone()]);
+    assert_eq!(wearing(&battle, trials::BARE_TOKEN), std::slice::from_ref(&first));
     let events = wait(&mut battle, |b| flock(b).0.len() == 2);
     assert_eq!(said(&events, trials::DRUNK_STATUS), 1);
     assert!(!battle.fighters[kneeling[0]].alive);
