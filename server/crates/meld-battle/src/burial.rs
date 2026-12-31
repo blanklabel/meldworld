@@ -52,7 +52,7 @@ impl Battle {
     }
 
     pub(super) fn dead_power(&self, boss: usize) -> f64 {
-        let Some(t) = self.trial.as_ref().filter(|t| t.stages.casting && self.active_actor == Some(boss)) else {
+        let Some(t) = self.trial.as_ref().filter(|t| t.stages.casting && t.boss == boss) else {
             return 1.0;
         };
         let steps = t.stages.graves.stones.len().min(t.stages.tune.power_steps as usize);

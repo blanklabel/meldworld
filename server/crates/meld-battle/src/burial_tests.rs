@@ -249,3 +249,22 @@ fn its_stones_and_its_ghosts_fall_with_it() {
     assert!(battle.is_over());
     assert!(battle.fighters.iter().all(|f| !f.alive || f.kind == CombatantKind::Player));
 }
+
+/// A wind-up lands on nobody's turn, and it was let off (DG-213).
+#[test]
+fn a_wind_up_hits_harder_for_every_stone_too() {
+    let hit = |raise: bool| {
+        let mut battle = it(1);
+        let (boss, h) = (at(&battle, "boss"), at(&battle, "h0"));
+        if raise {
+            wait(&mut battle, |b| b.open_trial().is_some());
+        }
+        battle.fighters[boss].abilities = vec![crate::windup_tests::blow(5)];
+        assert!(battle.active_actor.is_none());
+        let was = battle.fighters[h].hp;
+        battle.resolve_ability(boss, 0, Some(h), &mut Vec::new());
+        was - battle.fighters[h].hp
+    };
+    let (plain, with_a_stone) = (hit(false), hit(true));
+    assert!(plain > 0 && with_a_stone > plain, "{plain} and {with_a_stone}");
+}

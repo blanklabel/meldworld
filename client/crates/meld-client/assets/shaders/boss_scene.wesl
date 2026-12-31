@@ -32,6 +32,8 @@ const KIND_CHAIN: i32 = 22;
 const KIND_WINGS: i32 = 23;
 const KIND_HAUNT: i32 = 24;
 const KIND_BURROW: i32 = 25;
+const KIND_EYES: i32 = 30;
+const KIND_PREY: i32 = 31;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;
@@ -236,9 +238,13 @@ fn edges(uv: vec2<f32>, kind: i32) -> f32 {
         let hem = scene.spot.z * (2.1 - 1.0 * spike * uneven);
         return smoothstep(hem, hem + 0.16, r) * (0.55 + 0.45 * smoothstep(hem, hem + 0.5, r));
     }
-    if (kind == KIND_SHADE) {
+    if (kind == KIND_SHADE || kind == KIND_EYES) {
         let ragged = clouds(vec2<f32>(turn * 2.2, r * 3.0 - t * 0.35)) - 0.5;
         return smoothstep(scene.spot.z, scene.spot.z + 0.42, r + ragged * 0.38);
+    }
+    if (kind == KIND_PREY) {
+        let ragged = clouds(vec2<f32>(turn * 1.9, r * 4.0 - t * 0.6)) - 0.5;
+        return smoothstep(scene.spot.z, scene.spot.z + 0.24, r + ragged * 0.14);
     }
     return smoothstep(scene.spot.z, scene.spot.z + 0.75, r);
 }
@@ -358,7 +364,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             c += vec3<f32>(0.30, 0.46, 0.46) * foam * a;
             c = mix(c, c * 0.35, dark);
         }
-        case 6: {
+        case 6, 30, 31: {
             c = mix(c, vec3<f32>(0.007, 0.004, 0.014), dark);
         }
         case 7: {

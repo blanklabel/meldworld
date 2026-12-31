@@ -33,6 +33,10 @@ mod forms;
 mod room;
 mod sorrow;
 mod storm;
+mod kept;
+mod gloam;
+#[cfg(test)]
+mod gloam_tests;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -5720,6 +5724,7 @@ impl Battle {
         if let Ok(turn) = self.begin_trial(actor_i, events) {
             return turn;
         }
+        self.call_another(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }
@@ -5903,7 +5908,8 @@ impl Battle {
     ) -> Resolution {
         let aim = aim.filter(|t| self.there_at(*t, self.tick_count));
         let ability = self.fighters[actor_i].abilities[idx].clone();
-        self.casts(true);
+        // Not whose turn it is: a wind-up lands on nobody's.
+        self.casts(self.trial.as_ref().is_some_and(|t| t.boss == actor_i));
         let mut effects = Vec::new();
         let mut let_through = Vec::new();
         for eff in &ability.effects {

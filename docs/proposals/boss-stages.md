@@ -1,7 +1,7 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207) and the Sepulcher (DG-213), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209) and the Sepulcher (DG-213), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -118,7 +118,8 @@ him open, but every blow landed makes him worse, so a party mends itself before 
 ### The Gloamhound
 
 A shadow with red eyes. **Builds:** *the dark*. It calls a Shade every few turns, and the room is
-darker for each one standing. Each is a step of power. Putting one down brings light back.
+darker for each one standing. Each is a step of power. Putting one down brings light back. Built in
+DG-209.
 
 | | |
 |---|---|
@@ -315,6 +316,7 @@ Moves that name two heroes, or one hero and the others, change for a party with 
 
 | Move | Alone |
 |---|---|
+| Gloamhound 3 | It has nobody else to come for, so it comes back to the same hero, and hangs longer. |
 | Pyrewarden 2 | The fire has nobody to go to. A guard puts it out, and he stays bare. |
 | Pyrewarden 3 | The lone hero is the one burning, so their blows are safe while it lasts. |
 | Choirmother 2 | As now: a guard breaks the song. |

@@ -16,9 +16,12 @@ use meld_proto::bosses::BRIAR_RETURNED;
 use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, PARTED_LINE};
 
 mod burial;
+mod gloam;
 mod little;
 mod major;
 mod sorrow;
+
+pub(crate) use gloam::lid;
 
 use crate::boss_glyphs as glyphs;
 use crate::sfx::{Cue, Sfx};
@@ -101,6 +104,8 @@ pub(crate) enum Kind {
     Wings,
     Haunt,
     Burrow,
+    Eyes = 30,
+    Prey = 31,
 }
 
 impl Kind {
@@ -139,6 +144,7 @@ enum Part {
     Link,
     Feather,
     Soil,
+    Eye = 30,
 }
 
 pub(crate) struct Row {
@@ -318,6 +324,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::ShadeFade),
         answered: Cue::ShadeFade,
         missed: Cue::ShadeTear,
+    },
+    Row {
+        boss: "gloamhound",
+        row: 1,
+        kind: Kind::Eyes,
+        hold: 1.1,
+        opens: Cue::Howl,
+        turns: Some(Cue::ShadeTear),
+        bed: None,
+        hit: Some(Cue::ShadeFade),
+        answered: Cue::ShadeFade,
+        missed: Cue::ShadeTear,
+    },
+    Row {
+        boss: "gloamhound",
+        row: 2,
+        kind: Kind::Prey,
+        hold: 1.0,
+        opens: Cue::FireOut,
+        turns: Some(Cue::Howl),
+        bed: None,
+        hit: Some(Cue::JawsCrunch),
+        answered: Cue::JawsBreak,
+        missed: Cue::JawsCrunch,
     },
     Row {
         boss: "rustfang",
@@ -761,6 +791,10 @@ impl Show {
                             self.was = now.bare.clone();
                             play(Cue::CryptGrind);
                         }
+                    } else if now.phase == Phase::Open && now.holding && !self.input.holding && self.row.kind == Kind::Prey {
+                        self.was = self.input.marked.clone();
+                        play(Cue::JawsSnap);
+                        play(Cue::PlateHit);
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding {
                         play(Cue::Hush);
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
@@ -788,7 +822,7 @@ impl Show {
                     }
                     if now.phase == Phase::Open && now.marked != self.input.marked && now.marked.is_some() && self.points_on() {
                         (self.was, self.swung) = (self.input.marked.clone(), 0.0);
-                        play(Cue::ThornCreak);
+                        play(if self.row.kind == Kind::Prey { Cue::JawsStrain } else { Cue::ThornCreak });
                     }
                     self.input = now.clone();
                 }
@@ -842,7 +876,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -1219,6 +1253,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Wings => sorrow::wings(&scene, page),
         Kind::Haunt => burial::haunt(&scene, page),
         Kind::Burrow => burial::burrow(&scene, page),
+        Kind::Eyes => gloam::eyes(&scene, page),
+        Kind::Prey => gloam::prey(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2607,7 +2643,7 @@ pub(crate) fn summoned_look(
         crate::allfather::SLIMELING => {
             Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }
-        SHADE => Some((wa.boss_frames("gloamhound")?, Color::srgb(0.20, 0.12, 0.36), 0.95)),
+        SHADE => Some((crate::gloam::shade_frames(&wa.server), Color::WHITE, crate::gloam::SHADE_SIZE)),
         _ => None,
     }
 }
@@ -3140,7 +3176,7 @@ mod tests {
         use Part::*;
         let parts = [
             None, Halo, Face, Plain, Ghost, Flame, Body, Strip, Cover, Dark, Pool, Bubble, Plate, Tooth, Scale, Spark, Tear, Thorn, Note,
-            Glow, Ring, Held, Link, Feather, Soil,
+            Glow, Ring, Held, Link, Feather, Soil, Eye,
         ];
         for part in parts {
             let name = format!("PART_{part:?}").to_uppercase();

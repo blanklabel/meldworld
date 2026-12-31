@@ -21,13 +21,14 @@ pub(super) struct Stages {
     pub(super) grief: sorrow::Grief,
     pub(super) storm: storm::Storm,
     pub(super) graves: burial::Graves,
+    pub(super) kept: kept::Kept,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), graves: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), graves: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -39,7 +40,7 @@ impl Stages {
         self.all.get(self.at)?.look
     }
 
-    pub(super) fn worn(&self, tick: u64, health: f64) -> Vec<String> {
+    pub(super) fn worn(&self, tick: u64, health: f64, built: usize) -> Vec<String> {
         let Some((n, _)) = self.now() else { return Vec::new() };
         let mut out = vec![format!("{}{n}", trials::STAGE_TOKEN)];
         if !self.grief.of.is_empty() {
@@ -52,6 +53,9 @@ impl Stages {
         let rain = self.rain(tick);
         if rain > 0 {
             out.push(format!("{}{rain}", trials::RAIN_TOKEN));
+        }
+        if built > 0 {
+            out.push(format!("{}{built}", trials::BUILT_TOKEN));
         }
         if tick < self.turning_until {
             out.push(trials::TURNING_TOKEN.to_string());
@@ -272,6 +276,7 @@ impl Battle {
             Watch::Hands => self.hands_unanswered(o).into_iter().any(|h| !self.can_answer(h)),
             Watch::Volley => o.hands.shots.is_empty() && o.hands.wasted && o.hands.missed == 0,
             Watch::Chained => o.tie.ends.iter().any(|e| self.fighters[*e].kind == CombatantKind::Player && !self.can_answer(*e)),
+            Watch::Prey => o.hunt.over && o.hunt.lost && o.hunt.missed == 0,
             Watch::Wings => !o.tie.opened && o.mark.is_some_and(|m| !self.can_answer(m)),
             _ => false,
         }

@@ -186,6 +186,28 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.10, 0.03, 0.20) * lost,
             ..plain
         },
+        Kind::Eyes => Look {
+            tint: Vec3::new(0.76, 0.70, 1.08),
+            saturation: 0.34,
+            dark: 0.96,
+            light: mix(0.70, 0.54, near),
+            spot: boss.lerp(middle, 0.45),
+            radius: mix(0.44, 0.36, near) + 0.10 * won,
+            spared: 0.3,
+            flare: Vec3::new(0.10, 0.04, 0.22) * lost,
+            ..plain
+        },
+        Kind::Prey => Look {
+            tint: Vec3::new(1.06, 0.90, 0.74),
+            saturation: mix(0.26, 0.70, m.held),
+            dark: mix(0.93, 0.60, m.held),
+            light: mix(mix(0.66, 0.50, near), 0.84, m.held),
+            spot: hero,
+            radius: mix(0.17, 0.12, near) + 0.22 * m.held,
+            spared: 1.0,
+            flare: Vec3::new(0.34, 0.05, 0.02) * lost,
+            ..plain
+        },
         Kind::Plate => Look {
             tint: Vec3::new(1.04, 0.88, 0.72),
             saturation: mix(0.25, 0.65, won),
@@ -427,15 +449,41 @@ pub(crate) fn look(m: &Moment, strength: f32) -> Option<BossScene> {
     })
 }
 
-/// The camera wears it only while a move runs, so any other frame costs nothing.
+impl BossScene {
+    fn darker(self, gloom: f32) -> BossScene {
+        let mut out = self;
+        out.lens.w = (self.lens.w * (1.0 - 0.14 * gloom)).max(LEAST_LIGHT);
+        out
+    }
+
+    /// Between its moves, as dark as its Shades have made it.
+    fn gloom(gloom: f32, clock: f32, size: Vec2, strength: f32) -> Option<BossScene> {
+        let amount = gloom * strength.clamp(0.0, 1.0);
+        (amount > 0.002 && size.min_element() >= 1.0).then(|| BossScene {
+            what: Vec4::new(Kind::Shade as u8 as f32, clock, amount, size.x / size.y),
+            grade: Vec4::new(0.80, 0.77, 1.08, 0.55),
+            lens: Vec4::new(0.0, 0.0, 0.92, 0.74),
+            spot: Vec4::new(0.5, 0.56, 0.44, 0.0),
+            more: Vec4::new(0.45, 0.28, 0.0, 0.0),
+            ..default()
+        })
+    }
+}
+
+/// The camera wears it only while a move runs or a boss has darkened the room, so any other frame costs nothing.
 pub(crate) fn drive_boss_scene(
     mut commands: Commands,
     words: Res<BossWords>,
     feel: Res<crate::feel::BattleFeel>,
-    mut cam: Query<(Entity, Option<&mut BossScene>), With<Camera3d>>,
+    (time, gloom): (Res<Time>, Res<crate::gloam::Gloom>),
+    mut cam: Query<(Entity, &Camera, Option<&mut BossScene>), With<Camera3d>>,
 ) {
-    let Ok((cam, worn)) = cam.single_mut() else { return };
-    let now = words.moment().and_then(|m| look(&m, feel.boss_scene));
+    let Ok((cam, lens, worn)) = cam.single_mut() else { return };
+    let size = lens.logical_viewport_size().unwrap_or_default();
+    let now = match words.moment().and_then(|m| look(&m, feel.boss_scene)) {
+        Some(now) => Some(now.darker(gloom.0)),
+        None => BossScene::gloom(gloom.0, time.elapsed_secs(), size, feel.boss_scene),
+    };
     match (now, worn) {
         (Some(now), Some(mut worn)) => {
             worn.set_if_neq(now);

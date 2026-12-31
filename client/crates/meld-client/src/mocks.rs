@@ -1477,6 +1477,10 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Haunt, false) => &[7.5],
         (Kind::Chain | Kind::Wings, false) => &[5.5],
         (Kind::Wings, true) => &[3.5, 5.5, 8.5, 9.6],
+        (Kind::Eyes, true) => &[4.2, 7.0, 9.6],
+        (Kind::Eyes, false) => &[5.0],
+        (Kind::Prey, true) => &[3.4, 6.4, 9.4],
+        (Kind::Prey, false) => &[3.4, 6.4],
         (Kind::Signal | Kind::Feast, true) => &[3.0, 4.5, 6.0, 7.5],
         (Kind::Pod | Kind::Crawl, true) => &[4.0, 6.0, 8.0],
         (Kind::Crawl, false) => &[6.5],
@@ -1496,11 +1500,15 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         done -= [7.0, 8.5, 10.0].iter().filter(|s| at >= **s).count() as f32;
     }
     let turned = WORDS_WINDOW * 0.5;
-    let left = if row.kind == Kind::Breath { ((left * WORDS_WINDOW) % turned) / turned } else { left };
+    let left = match row.kind {
+        Kind::Breath => ((left * WORDS_WINDOW) % turned) / turned,
+        Kind::Prey => if at < 3.4 { 1.0 - at / 3.4 } else { 1.0 - ((at - 3.4) % 3.0) / 3.0 },
+        _ => left,
+    };
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade | Kind::Chain | Kind::Haunt, ..) => done / 2.0,
         (Kind::Wings, ..) => if done >= 2.0 { (done - 2.0) / 2.0 } else { done / 2.0 },
-        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl, ..) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Eyes | Kind::Prey, ..) => done / 3.0,
         (Kind::Gather, ..) => done / 6.0,
         (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
         (Kind::Signal | Kind::Feast, ..) => done / 4.0,
@@ -1511,7 +1519,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
-    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings);
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Eyes | Kind::Prey);
     let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
@@ -1522,6 +1530,11 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     (progress, left, phase)
 }
 
+/// It has its teeth in a guard for the first half of each turn of its clock.
+fn prey_hangs(at: f32) -> bool {
+    at >= 3.4 && (at - 3.4) % 3.0 < 1.5
+}
+
 /// Who stands in a guard the move reads; 0 is the named hero.
 fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static [u8] {
     use crate::boss_words::Kind;
@@ -1529,6 +1542,7 @@ fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static 
         Kind::Plate if at > 2.5 => &[1, 4],
         Kind::Chain if (3.0..5.5).contains(&at) || answered && (7.0..9.0).contains(&at) => &[0],
         Kind::Jaw if (3.0..6.0).contains(&at) || answered && at > 7.0 => &[0],
+        Kind::Prey if answered && at > 2.0 && !prey_hangs(at) => &[0],
         Kind::Echo if at > 3.0 => if (at as i32 / 3) % 2 == 0 { &[0, 2] } else { &[1, 4] },
         Kind::Breath if at > 8.0 => if answered { &[1, 2, 3, 4] } else { &[1] },
         _ => &[],
@@ -1637,6 +1651,14 @@ fn staged(boss: &str, opens: meld_proto::trials::Opens, extra: &str, clock: f32)
     out
 }
 
+/// What the Gloamhound wears for the Shades it has standing.
+fn shaded(row: &crate::boss_words::Row, up: usize) -> Vec<String> {
+    if meld_proto::trials::builds(row.boss).is_none() {
+        return vec![];
+    }
+    vec![format!("trial:{}", row.trial().watch.token()), format!("{}{up}", meld_proto::trials::BUILT_TOKEN)]
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mock_boss_words(
     time: Res<Time>,
@@ -1698,7 +1720,8 @@ pub(crate) fn mock_boss_words(
     };
     let id = format!("boss_{boss}");
     let summoned: &[(&str, &str)] = match row.kind {
-        bw::Kind::Shade => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE)],
+        bw::Kind::Shade | bw::Kind::Prey => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE)],
+        bw::Kind::Eyes => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE), ("shade_m", bw::SHADE)],
         bw::Kind::Grave => &[("stone", bw::HEADSTONE)],
         bw::Kind::Haunt => &[("stone_l", bw::HEADSTONE), ("stone_r", bw::HEADSTONE), ("ghost_l", "sand shade"), ("ghost_r", "thornback boar")],
         bw::Kind::Burrow => &[("stone_l", bw::HEADSTONE), ("stone_m", bw::HEADSTONE), ("stone_r", bw::HEADSTONE)],
@@ -1752,10 +1775,11 @@ pub(crate) fn mock_boss_words(
     let pointed = match row.trial().watch {
         meld_proto::trials::Watch::Wavers if clock > WORDS_WINDOW * 0.4 => "h1".to_string(),
         meld_proto::trials::Watch::Volley => format!("h{}", (clock / 1.3) as usize % 4),
+        meld_proto::trials::Watch::Prey if clock > 4.9 => format!("h{}", ((clock - 4.9) / 3.0) as usize % 2 * 3 + 1),
         _ => hero.clone(),
     };
     if !staged.is_empty() {
-        let want: Vec<String> = [format!("boss:{boss}")].into_iter().chain(staged).collect();
+        let want: Vec<String> = [format!("boss:{boss}")].into_iter().chain(staged).chain(shaded(row, summoned.iter().filter(|s| battle.alive(s.0)).count())).collect();
         if let Some(c) = battle.combatants.iter().position(|c| c.id == id && c.statuses != want) {
             battle.combatants[c].statuses = want;
         }
@@ -1791,13 +1815,14 @@ pub(crate) fn mock_boss_words(
                 _ => vec![],
             },
             bodies: summoned.iter().filter(|(id, _)| !id.starts_with("ghost")).map(|(id, _)| id.to_string()).collect(),
-            bare: if row.kind == bw::Kind::Burrow { stirs.map(|k| summoned[(k * 2) % 3].0.to_string()) } else { summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string()) },
+            bare: if row.kind == bw::Kind::Burrow { stirs.map(|k| summoned[(k * 2) % 3].0.to_string()) } else if row.kind == bw::Kind::Eyes { Some(summoned[(at / 3.0) as usize * 2 % 3].0.to_string()) } else { summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string()) },
             guarded: guarding(row.kind, at, answered).iter().map(|k| if *k == 0 { hero.clone() } else { format!("h{k}") }).collect(),
             holding: match row.kind {
                 bw::Kind::Breath => at >= WORDS_WINDOW * 0.5,
                 bw::Kind::Feast => progress >= 1.0,
                 bw::Kind::Wings => answered && at >= 5.5,
                 bw::Kind::Burrow => stirs.is_some(),
+                bw::Kind::Prey => answered && prey_hangs(at),
                 _ => false,
             },
             goal: match row.kind {
@@ -1833,7 +1858,10 @@ pub(crate) fn mock_boss_words(
     }
     for (k, (id, _)) in summoned.iter().enumerate() {
         let Some(c) = battle.combatants.iter().position(|c| c.id == *id) else { continue };
-        if row.kind == bw::Kind::Scale {
+        if row.kind == bw::Kind::Prey {
+            continue;
+        }
+        if matches!(row.kind, bw::Kind::Scale | bw::Kind::Eyes) {
             let want = if bare.as_deref() == Some(*id) { vec![meld_proto::trials::BARE_TOKEN.to_string()] } else { vec![] };
             if battle.combatants[c].statuses != want {
                 battle.combatants[c].statuses = want;

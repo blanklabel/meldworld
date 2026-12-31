@@ -1,7 +1,7 @@
 use super::*;
 use meld_proto::abilities::{AbilityEffect, AbilityEffectKind, AbilityTarget, ScalingBase, Tell, Told};
 
-fn blow(ticks: i32) -> MonsterAbility {
+pub(super) fn blow(ticks: i32) -> MonsterAbility {
     MonsterAbility {
         form: None,
         tell: None,

@@ -49,6 +49,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("rain") => [Cue::Bubbles, Cue::Wave],
         Some("wisp") => [Cue::CryptGrind, Cue::GraveMoan],
         Some("clay") => [Cue::StoneSettle, Cue::StoneCrack],
+        Some("smoke") => [Cue::ShadeTear, Cue::Howl],
+        Some("ember") => [Cue::FireOut, Cue::Howl],
         Some("bright") => [Cue::StoneCrack, Cue::CrackWide],
         _ => [Cue::PlatesLock, Cue::PlatesClang],
     }
@@ -155,7 +157,11 @@ pub(crate) fn wear_the_look(
     }
     let showing = him.statuses.iter().any(|x| x == SHOWING_TOKEN);
     let Some(own) = wa.boss_frames(boss) else { return };
-    let (still, clips) = worn(&s.art, &own, boss, want, showing);
+    let (mut still, mut clips) = worn(&s.art, &own, boss, want, showing);
+    if let Some((shadow, strikes)) = crate::gloam::hidden(&wa.server, him) {
+        still = shadow;
+        clips.iter_mut().for_each(|c| c.1 = strikes.clone());
+    }
     let turning = frame.is_some();
     let still = frame.unwrap_or(still);
     for (actor, mut sprite) in &mut actors {

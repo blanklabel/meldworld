@@ -71,7 +71,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | Boss | Asks for | Mode | Shell | If missed |
 |---|---|---|---|---|
 | **briarlord** | `Marked`: the named hero Defends | Channel | yes | 30% to that hero, 10% if guarding |
-| **gloamhound** | `Body`: kill two shades, from Injured | Acts | yes | 18% to all |
+| **gloamhound** | `Body`: kill two shades | Acts | yes | 18% to all |
+| **gloamhound**, second stage | `Among`: strike the one with red eyes, once a hero | Acts | yes | 18% to all, and 6% for each wrong blow |
+| **gloamhound**, third stage | `Prey`: whoever it comes for guards, and the others strike while it hangs | Acts | yes | 24% to each it catches with no guard, as it catches them |
 | **rustfang** | `Plates`: every hero's plate up at once | Acts | yes | 18% to all |
 | **choirmother** | `Wake`: a friend's blow on the hero she took | Channel | yes | She heals 8% |
 | **pyrewarden** | `RefrainStrikes`: do not strike it, and guard once | Channel | yes | 12% to all per strike, and per hero who never guarded, to 35% |
@@ -224,7 +226,7 @@ No new messages. Tokens ride `statuses`:
   |---|---|---|
   | Briarlord | All but the named hero falls out of focus as thorns close in | |
   | The Briar Lord, met again | The same thorns: green, then iron, then bone. The finger swings from hero to hero, and a beckoning hand draws light off the hero it wants | |
-  | Gloamhound | The lights go out; each shade put down gives some back | |
+  | Gloamhound | The lights go out; each shade put down gives some back. In smoke, eyes open between the letters and one pair is red. At the last, all goes dark but one hero lit from behind | |
   | Rustfang | Browned, and cut into plates knocked out of true | The plates jump |
   | Choirmother | A warm dream, seen double | |
   | Pyrewarden | Heat haze and embers, more for every blow he is fed | |

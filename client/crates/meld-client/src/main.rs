@@ -114,6 +114,7 @@ mod shine; // UX-46: Epic and Legendary gear catches the light
 mod soft_focus; // DG-61: the far and near edges of the picture go soft underground
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod changing; // a boss whose fight has stages, changing its look
+mod gloam; // DG-209: the Gloamhound's Shades, and the dark they bring
 mod chat; // the chat box
 mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
@@ -519,6 +520,7 @@ fn main() {
         .init_resource::<boss_words::BossWords>()
         .init_resource::<allfather::Shape>()
         .init_resource::<changing::Changing>()
+        .init_resource::<gloam::Gloom>()
         .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()
         .init_resource::<weather_fx::Lightning>()
@@ -1310,7 +1312,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
-                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears),
+                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark),
                 (burial::light_the_graves, burial::tie_the_ghosts, burial::go_to_ground),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
