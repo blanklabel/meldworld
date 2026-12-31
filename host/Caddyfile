@@ -1,0 +1,14 @@
+# Caddy gets the certificate for MELD_SITE and renews it by itself.
+{$MELD_SITE} {
+	# Anybody who can reach the server can make an account, so only the addresses in
+	# MELD_ALLOWED get in. The health check stays open for a free uptime checker.
+	@stranger {
+		not remote_ip {$MELD_ALLOWED}
+		not path /v1/healthz
+	}
+	# In the shape the game reads, so the login screen shows these words.
+	header @stranger Content-Type application/json
+	respond @stranger `{"error":{"code":"forbidden","message":"This server is not open to you yet."}}` 403
+
+	reverse_proxy server:8080
+}

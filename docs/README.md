@@ -69,6 +69,8 @@ is the human table of contents.
   authoritative server's concurrency ceiling (interest indexing → sim/IO split →
   world sharding) without breaking the single-owner/no-locks loop; includes a
   forward-compat analysis of overworld hazards, sieged player towns, and the Shift.
+- [`hosting.md`](hosting.md) — **Running the public server** (`SC-32`): making the Google VM,
+  installing, updating, backing up and restoring.
 - [`proposals/public-server.md`](proposals/public-server.md) — **A public server** (`SC-21`):
   what the server uses, where it could run and what that costs, and what has to be built first.
 - [`proposals/parties-and-guilds.md`](proposals/parties-and-guilds.md) — **Co-op

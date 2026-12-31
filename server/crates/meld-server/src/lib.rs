@@ -22,7 +22,29 @@ pub use config::Config;
 pub struct Built {
     pub router: Router,
     pub db: Db,
+    saves: Saves,
 }
+
+/// The game loop and the task that saves what it hands out.
+struct Saves {
+    game: game::GameHandle,
+    writer: tokio::task::JoinHandle<()>,
+}
+
+impl Saves {
+    /// Stop the game and wait until everything it has queued is in the database. Runs in
+    /// progress are not ended, so nobody pays for a restart as if they had died.
+    async fn finish(self) {
+        self.game.send(game::ServerEvent::Stop).await;
+        if tokio::time::timeout(STOP_WITHIN, self.writer).await.is_err() {
+            tracing::error!("stopped before everything was saved");
+        }
+    }
+}
+
+/// Docker kills a container this long after asking it to stop, less a margin
+/// (`stop_grace_period` in host/compose.yml).
+const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// The Apothecary's shelf, in display order: a heal, a Barrier, a Regen, a cure for dread,
 /// and a way home — what a player who died with nothing needs. The way home is stocked
@@ -77,7 +99,8 @@ pub async fn build(config: &Config) -> Result<Built, String> {
     });
 
     // Realtime gateway.
-    let game = game::spawn(balance.clone(), db.clone(), worlds, gear_dirty, guild_dirty, carried);
+    let (game, writer) = game::spawn(balance.clone(), db.clone(), worlds, gear_dirty, guild_dirty, carried);
+    let saves = Saves { game: game.clone(), writer };
     let gateway_state = gateway::GatewayState {
         db: db.clone(),
         tickets,
@@ -97,14 +120,16 @@ pub async fn build(config: &Config) -> Result<Built, String> {
     // the 101 upgrade, and cross-origin WebSockets aren't CORS-governed anyway.
     let router = realtime.merge(api.layer(CorsLayer::permissive()));
 
-    Ok(Built { router, db })
+    Ok(Built { router, db, saves })
 }
 
-/// Build and serve until the process is killed.
+/// Build and serve until the process is asked to stop, then save what is left.
 pub async fn serve(config: Config) -> Result<(), String> {
-    serve_reporting(config, |addr| {
-        tracing::info!("meldworld server listening on {addr}");
-    })
+    serve_until(
+        config,
+        |addr| tracing::info!("meldworld server listening on {addr}"),
+        asked_to_stop(),
+    )
     .await
 }
 
@@ -112,10 +137,19 @@ pub async fn serve(config: Config) -> Result<(), String> {
 /// `on_bound` just before it starts serving. Bind to a `…:0` port and this hands
 /// back the OS-chosen port — which is how the self-contained, in-process client
 /// build (the `embedded-server` feature) learns where to point itself without a
-/// fixed port that could collide.
+/// fixed port that could collide. It leaves the process's signals alone, since the
+/// game window owns them.
 pub async fn serve_reporting(
     config: Config,
     on_bound: impl FnOnce(std::net::SocketAddr),
+) -> Result<(), String> {
+    serve_until(config, on_bound, std::future::pending()).await
+}
+
+async fn serve_until(
+    config: Config,
+    on_bound: impl FnOnce(std::net::SocketAddr),
+    stop: impl std::future::Future<Output = ()>,
 ) -> Result<(), String> {
     let built = build(&config).await?;
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
@@ -125,7 +159,53 @@ pub async fn serve_reporting(
         .local_addr()
         .map_err(|e| format!("local_addr: {e}"))?;
     on_bound(addr);
-    axum::serve(listener, built.router)
-        .await
-        .map_err(|e| format!("serve: {e}"))
+    let router = built.router;
+    tokio::select! {
+        served = async { axum::serve(listener, router).await } => served.map_err(|e| format!("serve: {e}")),
+        () = stop => {
+            tracing::info!("stopping: saving what is left");
+            built.saves.finish().await;
+            tracing::info!("stopped");
+            Ok(())
+        }
+    }
+}
+
+/// Ctrl-C, or the SIGTERM a host sends when it stops a server.
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stopping_the_server_ends_the_game_and_its_saves() {
+        let config = Config {
+            bind_addr: "127.0.0.1:0".into(),
+            database_url: "memory://stop".into(),
+            balance: std::sync::Arc::new(meld_balance::Balance::load_default().unwrap()),
+        };
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(serve_until(config, |_| {}, async move {
+            let _ = stopped.await;
+        }));
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!serving.is_finished());
+        stop.send(()).unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), serving).await;
+        assert_eq!(ended.expect("it stops promptly").unwrap(), Ok(()));
+    }
 }
