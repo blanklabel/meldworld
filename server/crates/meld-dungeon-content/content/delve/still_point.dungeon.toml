@@ -396,8 +396,8 @@ attack_percent = 140
 [boss.B4]
 sprite = "ometus"
 on_enter_spawn = true
-hp_percent = 100
-attack_percent = 140
+hp_percent = 54
+attack_percent = 92
 armor_percent = 15
 
 # On the piece the bridge goes to.
