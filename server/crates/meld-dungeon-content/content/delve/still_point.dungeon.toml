@@ -378,8 +378,8 @@ when = "PLAN"
 [boss.B1]
 sprite = "termina"
 on_enter_spawn = true
-hp_percent = 36
-attack_percent = 130
+hp_percent = 28
+attack_percent = 75
 
 [boss.B2]
 sprite = "nestiph"
