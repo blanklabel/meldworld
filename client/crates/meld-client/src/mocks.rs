@@ -1474,6 +1474,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Eyes, false) => &[5.0],
         (Kind::Prey, true) => &[3.4, 6.4, 9.4],
         (Kind::Prey, false) => &[3.4, 6.4],
+        (Kind::Reach, _) => &[4.2, 7.2, 9.7],
         (Kind::Signal | Kind::Feast, true) => &[3.0, 4.5, 6.0, 7.5],
         (Kind::Pod | Kind::Crawl, true) => &[4.0, 6.0, 8.0],
         (Kind::Crawl, false) => &[6.5],
@@ -1495,13 +1496,14 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let turned = WORDS_WINDOW * 0.5;
     let left = match row.kind {
         Kind::Breath => ((left * WORDS_WINDOW) % turned) / turned,
+        Kind::Reach => if reaching(at) { 1.0 - ((at - 2.7) % 3.0) / 1.5 } else { 1.0 - ((at + 1.8) % 3.0) / 1.5 },
         Kind::Prey => if at < 3.4 { 1.0 - at / 3.4 } else { 1.0 - ((at - 3.4) % 3.0) / 3.0 },
         _ => left,
     };
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade | Kind::Chain, ..) => done / 2.0,
         (Kind::Wings, ..) => if done >= 2.0 { (done - 2.0) / 2.0 } else { done / 2.0 },
-        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Eyes | Kind::Prey, ..) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Eyes | Kind::Prey | Kind::Reach, ..) => done / 3.0,
         (Kind::Gather, ..) => done / 6.0,
         (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
         (Kind::Signal | Kind::Feast, ..) => done / 4.0,
@@ -1512,7 +1514,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
-    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Eyes | Kind::Prey);
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Eyes | Kind::Prey | Kind::Reach);
     let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
@@ -1526,6 +1528,11 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
 /// It has its teeth in a guard for the first half of each turn of its clock.
 fn prey_hangs(at: f32) -> bool {
     at >= 3.4 && (at - 3.4) % 3.0 < 1.5
+}
+
+/// Its arm is out for the first half of each turn of its clock.
+fn reaching(at: f32) -> bool {
+    at >= 2.7 && (at - 2.7) % 3.0 < 1.5
 }
 
 /// Who stands in a guard the move reads; 0 is the named hero.
@@ -1644,7 +1651,7 @@ fn staged(boss: &str, opens: meld_proto::trials::Opens, extra: &str, clock: f32)
     out
 }
 
-/// What the Gloamhound wears for the Shades it has standing.
+/// How much its boss has built up.
 fn shaded(row: &crate::boss_words::Row, up: usize) -> Vec<String> {
     if meld_proto::trials::builds(row.boss).is_none() {
         return vec![];
@@ -1761,8 +1768,13 @@ pub(crate) fn mock_boss_words(
         meld_proto::trials::Watch::Prey if clock > 4.9 => format!("h{}", ((clock - 4.9) / 3.0) as usize % 2 * 3 + 1),
         _ => hero.clone(),
     };
+    let built = match (row.kind, ending) {
+        (bw::Kind::Plate, _) => 3,
+        (bw::Kind::Reach, Some(false)) => (words_script(row, clock, false).0 * 3.0).round() as usize,
+        _ => summoned.iter().filter(|s| battle.alive(s.0)).count(),
+    };
     if !staged.is_empty() {
-        let want: Vec<String> = [format!("boss:{boss}")].into_iter().chain(staged).chain(shaded(row, summoned.iter().filter(|s| battle.alive(s.0)).count())).collect();
+        let want: Vec<String> = [format!("boss:{boss}")].into_iter().chain(staged).chain(shaded(row, built)).collect();
         if let Some(c) = battle.combatants.iter().position(|c| c.id == id && c.statuses != want) {
             battle.combatants[c].statuses = want;
         }
@@ -1800,15 +1812,17 @@ pub(crate) fn mock_boss_words(
                 bw::Kind::Feast => progress >= 1.0,
                 bw::Kind::Wings => answered && at >= 5.5,
                 bw::Kind::Prey => answered && prey_hangs(at),
+                bw::Kind::Reach => reaching(at) && phase == bw::Phase::Open,
                 _ => false,
             },
             goal: match row.kind {
-                bw::Kind::Pod => 3,
+                bw::Kind::Pod | bw::Kind::Reach => 3,
                 bw::Kind::Signal | bw::Kind::Feast => 4,
                 _ => 5,
             },
             progress,
             home: match row.kind {
+                bw::Kind::Reach if !answered => (progress * 3.0).round() as usize,
                 bw::Kind::Crawl | bw::Kind::Gather if !answered => 1.min((progress * summoned.len() as f32).round() as usize),
                 _ => 0,
             },

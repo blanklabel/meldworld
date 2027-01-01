@@ -4254,6 +4254,19 @@ bite_hit = 0.24               # to one with no guard up...
 bite_caught = 0.05            # ...and through a guard...
 hang_ticks = 50               # ...which it hangs from for this long
 lone_hang_ticks = 80
+plates_most = 3               # on Rustfang, and all of them in its first stage
+bare_quick = 1.20             # with none it fills its bar this much faster...
+plate_slows = 0.10            # ...and each takes this off that
+bare_soft = 1.30              # with none, what a blow does to it...
+plate_softens = 0.17          # ...and each takes this off that
+plate_every_turns = 4         # in its last stage it picks one up each this many of its own turns
+reaches = 3                   # for its plates, one arm at a time
+reach_first_ticks = 50
+reach_rest_ticks = 45         # between them, when a blow is a mistake
+reach_ticks = 35              # with its arm out
+lone_reach_ticks = 60
+reach_spares_ticks = 15       # a blow this late is let off
+reach_swipe = 0.10            # to whoever struck at the wrong time
 
 [boss_trials]
 acts_quicker = 1.7            # a boss with moves fills its bar this much quicker, so it attacks and casts around them...

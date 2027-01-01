@@ -16,6 +16,7 @@ use meld_proto::bosses::BRIAR_RETURNED;
 use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, PARTED_LINE};
 
 mod gloam;
+mod scrap;
 mod little;
 mod major;
 mod sorrow;
@@ -100,6 +101,7 @@ pub(crate) enum Kind {
     Wings,
     Eyes = 30,
     Prey = 31,
+    Reach = 32,
 }
 
 impl Kind {
@@ -329,6 +331,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::PlateHit),
         answered: Cue::PlatesFall,
         missed: Cue::PlatesLock,
+    },
+    Row {
+        boss: "rustfang",
+        row: 1,
+        kind: Kind::Reach,
+        hold: 1.0,
+        opens: Cue::PlatesFall,
+        turns: Some(Cue::PlatesClang),
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesLock,
+    },
+    Row {
+        boss: "rustfang",
+        row: 2,
+        kind: Kind::Plate,
+        hold: 1.0,
+        opens: Cue::PlateHit,
+        turns: Some(Cue::PlatesClang),
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesClang,
     },
     Row {
         boss: "ironmaw",
@@ -734,7 +760,7 @@ impl Show {
                 None => self.cut = Some(0.0),
                 Some(now) => {
                     if now.phase == Phase::Open && now.home > self.input.home {
-                        play(Cue::SlimeHome);
+                        play(if self.row.kind == Kind::Reach { Cue::PlatesLock } else { Cue::SlimeHome });
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding && self.row.kind == Kind::Wings {
                         // Nobody is marked once they are open.
                         self.was = self.input.marked.clone();
@@ -745,7 +771,7 @@ impl Show {
                         play(Cue::JawsSnap);
                         play(Cue::PlateHit);
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding {
-                        play(Cue::Hush);
+                        play(if self.row.kind == Kind::Reach { Cue::JawsStrain } else { Cue::Hush });
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
                         self.blow = 1.0;
                         self.row.hit.into_iter().for_each(&mut play);
@@ -1202,6 +1228,7 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Wings => sorrow::wings(&scene, page),
         Kind::Eyes => gloam::eyes(&scene, page),
         Kind::Prey => gloam::prey(&scene, page),
+        Kind::Reach => scrap::reach(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
