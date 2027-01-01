@@ -84,6 +84,8 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **pyrewarden**, second stage | `Passed`: whoever the fire is on guards, and the others strike | Acts | no | 14% to each hero it burns, as it burns them |
 | **pyrewarden**, third stage | `Both`: the hero who burns as he does strikes three times, and nobody else at all | Acts | yes | 18% to all, and 8% to each other hero who strikes |
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
+| **sepulcher**, second stage | `Haunted`: break the two headstones and leave their ghosts alone | Acts | yes | The ghosts stay |
+| **sepulcher**, third stage | `Burrows`: strike the grave it is stirring under, three times | Acts | nothing reaches it | 26% to the hero it comes up under, 12% if guarding |
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Channel | | 12% per sound to whoever made it, to 35% |
 | **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 40% |
 | **weepingcolossus** | `Timing`: guard while it is shut, strike when the light shows | Acts | while shut | 18% to all |
@@ -241,7 +243,7 @@ No new messages. Tokens ride `statuses`:
   | Rustfang | Browned, and cut into plates knocked out of true. In pieces, the plates lie on the floor and an arm comes down for them | The plates jump |
   | Choirmother | A warm dream, seen double. With a hero singing for her, a stave runs from her to them; at the last it all goes pale, and a light stands on each Chorister still singing | |
   | Pyrewarden | Heat haze and embers, more for every blow he is fed. Then the fire is on a hero and flies to the next; at the last a line of blue runs to him and one of orange to the hero who burns as he does | |
-  | Sepulcher | Moonlight and rising mist | |
+  | Sepulcher | Moonlight and rising mist. Lit green, the words lie down flat and sit up again; dug up, they stand in earth with something going about under them | |
   | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him | |
   | Ironmaw | Teeth close in from above and below | They snap shut |
   | Weeping Colossus | The edges of the picture fold in. In the rain the words are strung on a chain between two heroes; split with light, stone wings close round one | |

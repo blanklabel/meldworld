@@ -1,7 +1,7 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198) and Termina (DG-220), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198), the Sepulcher (DG-213) and Termina (DG-220), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for
 > Nestiph, Slake and Ometus are first drafts for EB-3 to EB-5.
 
@@ -20,6 +20,14 @@ a party that misses each move once and then knows it):
 | Slake, best gear | 4:51 | 2 | 13 | 67% |
 
 Once the move is worked out, nothing new is asked and nobody is in danger.
+
+**As built**, before and after, 80 fights a row (`delve_sim::plan`: four parties at their floor's
+levels and gear). *Learns* ignores each move the first time it meets it.
+
+| Boss | | Answers | Learns | Ignores |
+|---|---|---|---|---|
+| Sepulcher, floor 6 | before | 80 won, 0:49 | 78 won, 1:00 | 54 won |
+| | in stages | 79 won, 1:31 | 61 won, 2:41 | 0 won |
 
 ## The shape of every fight
 
@@ -320,6 +328,7 @@ Moves that name two heroes, or one hero and the others, change for a party with 
 | Choirmother 2 | As now: a guard breaks the song. |
 | Choirmother 3 | A hush lasts nearly twice as long, so three of the hero's turns quiet all three. |
 | Ironmaw 2 | The hero is drawn to a needle in the floor, and guards as they reach it. |
+| Sepulcher 3 | The earth stirs for longer, and one blow drives it back. |
 | Weeping Colossus 2 | The chain joins the hero to the Colossus. Each blow struck out of a guard pulls at it, and one struck without a guard hurts the hero. |
 | Weeping Colossus 3 | The hero strikes from inside and again as it opens. |
 

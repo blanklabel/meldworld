@@ -41,6 +41,8 @@ const KIND_GATHER: f32 = 20.0;
 const KIND_CHASE:  f32 = 21.0;
 const KIND_CHAIN:  f32 = 22.0;
 const KIND_WINGS:  f32 = 23.0;
+const KIND_HAUNT:  f32 = 24.0;
+const KIND_BURROW: f32 = 25.0;
 const KIND_EYES:   f32 = 30.0;
 const KIND_PREY:   f32 = 31.0;
 const KIND_REACH:  f32 = 32.0;
@@ -75,6 +77,7 @@ const PART_RING:   f32 = 20.0;
 const PART_HELD:   f32 = 21.0;
 const PART_LINK:   f32 = 22.0;
 const PART_FEATHER: f32 = 23.0;
+const PART_SOIL:   f32 = 24.0;
 const PART_EYE:    f32 = 30.0;
 
 // Over 1.0, or the tonemapper files the letters down to grey.
@@ -325,6 +328,20 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(s.rgb, vec3<f32>(2.2, 1.75, 1.0), v * v * 0.7);
         s.rgb = mix(s.rgb, vec3<f32>(0.40, 0.42, 0.48), w);
         s.rim = vec3<f32>(0.10, 0.05, 0.02);
+    } else if (kind == KIND_HAUNT) {
+        // Bone that lights up as it sits, and dead grey lying down.
+        let bone = vec3<f32>(0.86, 0.90, 0.82) * (0.74 + grain * 0.40);
+        let lit = mix(vec3<f32>(0.55, 2.3, 1.35), vec3<f32>(1.7, 2.6, 2.0), smoothstep(0.05, 0.12, d));
+        s.rgb = mix(bone, lit, v) * (1.0 + slope * 0.5);
+        s.rgb = mix(s.rgb, vec3<f32>(0.40, 0.42, 0.44) * (0.6 + grain * 0.6), w);
+        s.rim = mix(vec3<f32>(0.02, 0.09, 0.06), vec3<f32>(0.03, 0.03, 0.04), w);
+    } else if (kind == KIND_BURROW) {
+        // Bone standing in earth, dirtier the lower down.
+        let low = smoothstep(0.35, 0.75, in.at.y + (grain - 0.5) * 0.5);
+        s.rgb = mix(vec3<f32>(1.02, 0.96, 0.80), vec3<f32>(0.50, 0.35, 0.22), low) * (0.78 + grain * 0.40) * (1.0 + slope * 0.6);
+        s.rgb = mix(s.rgb, vec3<f32>(1.9, 0.95, 0.35), v * 0.6);
+        s.rgb = mix(s.rgb, vec3<f32>(0.42, 0.29, 0.18), w);
+        s.rim = vec3<f32>(0.07, 0.04, 0.02);
     } else if (kind == KIND_EYES) {
         s.rgb = vec3<f32>(0.92, 0.88, 1.0) * (1.0 + slope * 0.4);
         s.rgb = mix(s.rgb, vec3<f32>(0.055, 0.035, 0.115), v * smoothstep(0.02, 0.05, d));
@@ -638,6 +655,22 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         rgb = mix(rgb, vec3<f32>(0.035, 0.025, 0.03), edge_);
         rgb += vec3<f32>(2.3, 1.45, 0.45) * (edge_ * 0.30 + crack * 0.7) * in.tag.z;
         return solid(rgb, smoothstep(0.0, w * 1.5, e) * alpha);
+    }
+    if (part == PART_SOIL) {
+        // tag: y = where the hump is along it, z = how high it stands, w = seed.
+        let off = (in.at.x - in.tag.y) / max(line.x, 1e-6);
+        let tall = 1.0 / max(line.y, 1e-6);
+        let bump = exp(-pow(off / (tall * 0.85), 2.0)) * 0.34 * in.tag.z;
+        let ends = smoothstep(0.0, 0.10, in.at.x) * smoothstep(0.0, 0.10, 1.0 - in.at.x);
+        let rough = (fbm(p * 5.0 + in.tag.w * 9.0) - 0.5) * 0.16;
+        let e = in.at.y - (0.46 - bump * ends - rough + 0.30 * (1.0 - ends));
+        let clod = noise(p * 8.0 + in.tag.w * 5.0);
+        var rgb = in.color.rgb * (0.55 + 0.75 * clod) * mix(1.35, 0.55, smoothstep(0.0, 0.35, e));
+        rgb = mix(rgb, vec3<f32>(0.62, 0.60, 0.52), step(0.86, noise(p * 6.0 + 3.0)) * 0.6);
+        let turf = (1.0 - smoothstep(0.02, 0.07 + 0.05 * clod, e)) * step(0.35, noise(p * vec2<f32>(9.0, 2.0)));
+        rgb = mix(rgb, vec3<f32>(0.26, 0.40, 0.16) * (0.7 + 0.6 * clod), turf * 0.8);
+        let under = 1.0 - smoothstep(0.30, 0.52, e);
+        return solid(rgb, smoothstep(0.0, line.y * 1.5, e) * under * ends * alpha);
     }
     if (part == PART_EYE) {
         // tag: y = how far open, z = which side of the face.
