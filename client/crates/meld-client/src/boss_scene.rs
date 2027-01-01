@@ -362,6 +362,30 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.20, 0.12, 0.26) * lost,
             ..plain
         },
+        Kind::Drowned => Look {
+            tint: Vec3::new(0.76, 0.98, 1.00),
+            saturation: mix(0.66, 0.50, near),
+            blur: 0.0025,
+            dark: 0.86,
+            light: mix(0.80, 0.66, near),
+            spot: hero.lerp(middle, 0.5),
+            radius: mix(0.52, 0.46, near),
+            spared: 0.85,
+            level: mix(0.99, 0.10, lost),
+            flare: Vec3::new(0.02, 0.12, 0.13) * lost,
+            ..plain
+        },
+        Kind::Sunk => Look {
+            tint: Vec3::new(0.50, 0.86, 1.06),
+            saturation: mix(0.74, 0.42, near),
+            blur: mix(0.0015, 0.0040, near),
+            dark: mix(0.70, 0.96, near),
+            light: mix(0.90, 0.68, near),
+            radius: mix(0.56, 0.42, near),
+            spared: 0.9,
+            flare: Vec3::new(0.01, 0.07, 0.11) * lost,
+            ..plain
+        },
         Kind::Spike => Look {
             tint: Vec3::new(1.14, 0.84, 0.70),
             saturation: 0.58,

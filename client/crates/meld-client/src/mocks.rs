@@ -1507,6 +1507,10 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Grave | Kind::Kneel | Kind::Bowl, true) => &[4.0, 6.5, 9.0],
         (Kind::Kneel, false) => &[5.5],
         (Kind::Pole, _) => &[],
+        (Kind::Drowned, true) => &[4.0],
+        (Kind::Drowned, false) => &[6.0],
+        (Kind::Sunk, true) => &[5.5, 7.0, 8.5],
+        (Kind::Sunk, false) => &[7.5],
         (Kind::Spike, _) => &[4.0, 6.5, 9.0],
         (Kind::Bowl, false) => &[4.0, 8.0],
         (Kind::Under, _) => &[],
@@ -1531,7 +1535,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade | Kind::Chain | Kind::Haunt, ..) => done / 2.0,
         (Kind::Wings, ..) => if done >= 2.0 { (done - 2.0) / 2.0 } else { done / 2.0 },
-        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey | Kind::Spike | Kind::Reach | Kind::Verse | Kind::Both, ..) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey | Kind::Spike | Kind::Drowned | Kind::Sunk | Kind::Reach | Kind::Verse | Kind::Both, ..) => done / 3.0,
         (Kind::Passed, ..) => done / 4.0,
         (Kind::Gather, ..) => done / 6.0,
         (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
@@ -1543,7 +1547,7 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Breath, ..) => done / 3.0,
         _ => done / 5.0,
     };
-    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey | Kind::Spike | Kind::Reach | Kind::Verse | Kind::Passed | Kind::Both | Kind::Breath);
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Kneel | Kind::Bowl | Kind::Eyes | Kind::Prey | Kind::Spike | Kind::Drowned | Kind::Sunk | Kind::Reach | Kind::Verse | Kind::Passed | Kind::Both | Kind::Breath);
     let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if row.kind == Kind::Under { STOPS_AT + 2.6 } else if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
@@ -1567,6 +1571,9 @@ fn prey_hangs(at: f32) -> bool {
     at >= 3.4 && (at - 3.4) % 3.0 < 1.5
 }
 
+const DRAWN_UNDER: &[(&str, &str)] =
+    &[("drowned_l", crate::boss_words::DROWNED), ("drowned_m", crate::boss_words::DROWNED), ("drowned_r", crate::boss_words::DROWNED)];
+
 /// Its arm is out for the first half of each turn of its clock.
 fn reaching(at: f32) -> bool {
     at >= 2.7 && (at - 2.7) % 3.0 < 1.5
@@ -1580,6 +1587,10 @@ fn guarding(kind: crate::boss_words::Kind, at: f32, answered: bool) -> &'static 
         Kind::Chain if (3.0..5.5).contains(&at) || answered && (7.0..9.0).contains(&at) => &[0],
         Kind::Jaw if (3.0..6.0).contains(&at) || answered && at > 7.0 => &[0],
         Kind::Pole if answered && at > 6.0 => &[0],
+        Kind::Drowned if answered && at > 7.0 => &[1, 4],
+        Kind::Drowned if at > 7.0 => &[4],
+        Kind::Sunk if at > 2.0 => if answered { &[1, 2, 4] } else { &[4] },
+        Kind::Water if answered && at > 4.0 => &[1, 2, 3, 4],
         Kind::Prey if answered && at > 2.0 && !prey_hangs(at) => &[0],
         Kind::Echo if at > 3.0 => if (at as i32 / 3) % 2 == 0 { &[0, 2] } else { &[1, 4] },
         Kind::Breath if at > MOUTH_AT => if answered { &[1, 2, 3, 4] } else { &[1] },
@@ -1786,6 +1797,7 @@ pub(crate) fn mock_boss_words(
         bw::Kind::Crawl => &LITTLE[..3],
         bw::Kind::Gather => LITTLE,
         bw::Kind::Kneel | bw::Kind::Bowl => &[("penitent_l", bw::PENITENT), ("penitent_m", bw::PENITENT), ("penitent_r", bw::PENITENT)],
+        bw::Kind::Drowned => DRAWN_UNDER,
         bw::Kind::Scale => &[("scale_l", bw::SCALE), ("scale_m", bw::SCALE), ("scale_r", bw::SCALE)],
         _ => &[],
     };
@@ -1808,9 +1820,9 @@ pub(crate) fn mock_boss_words(
                 level: 1,
                 statuses: id.strip_prefix("ghost").map(|of| format!("{}stone{of}", meld_proto::trials::GHOST_TOKEN)).into_iter().collect(),
             };
-            if *id == "stone_l" || *id == "shade_l" || *id == "scale_l" || *id == "penitent_l" { battle.combatants.insert(0, body) } else { battle.combatants.push(body) }
+            if *id == "stone_l" || *id == "shade_l" || *id == "scale_l" || *id == "penitent_l" || *id == "drowned_l" { battle.combatants.insert(0, body) } else { battle.combatants.push(body) }
         }
-        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && !["stone", "ghost", "shade_", "penitent"].iter().any(|p| c.id.starts_with(p)) && !c.id.starts_with("scale_") && !c.id.starts_with("little-")) {
+        if let Some(c) = battle.combatants.iter_mut().find(|c| !c.is_player && !["stone", "ghost", "shade_", "penitent", "drowned"].iter().any(|p| c.id.starts_with(p)) && !c.id.starts_with("scale_") && !c.id.starts_with("little-")) {
             // A new id, because the arena only redraws new ones.
             c.id = id.clone();
             c.name = meld_proto::bosses::display_name(boss).unwrap_or(boss).to_string();
@@ -1848,6 +1860,36 @@ pub(crate) fn mock_boss_words(
         }
         staged.extend((lost < 2).then(|| format!("{}{}", meld_proto::trials::BLADES_TOKEN, 2 - lost)));
         staged.extend((lost < 3).then(|| format!("{}1", meld_proto::trials::MAIL_TOKEN)));
+    }
+    if meld_proto::trials::floods(boss) {
+        let answers = ending.unwrap_or((asked.1 / WORDS_LOOP) as i32 % 2 == 0);
+        let (progress, left, phase) = words_script(row, clock, answers);
+        let risen = (4.0 * (1.0 - left)).round() as usize + usize::from(row.kind == bw::Kind::Drowned && progress > 0.0);
+        let deep = if phase == bw::Phase::Answered { 0 } else { risen };
+        staged.extend((deep > 0).then(|| format!("{}{deep}", meld_proto::trials::WATER_TOKEN)));
+        if row.kind == bw::Kind::Sunk {
+            let sinking = guarding(row.kind, clock, answers);
+            for c in battle.combatants.iter().enumerate().filter(|(_, c)| c.is_player && c.id.starts_with('h')).map(|(k, _)| k).collect::<Vec<_>>() {
+                let sinks = sinking.iter().any(|k| battle.combatants[c].id == format!("h{k}"));
+                let down = if sinks { ((clock - 2.0) / 1.0).clamp(0.0, 3.0) as u32 } else { 0 };
+                let token = meld_proto::trials::DEPTH_TOKEN;
+                let want = (phase == bw::Phase::Open).then(|| format!("{token}{down}/3"));
+                let has = battle.combatants[c].statuses.iter().find(|s| s.starts_with(token)).cloned();
+                if has != want {
+                    battle.combatants[c].statuses.retain(|s| !s.starts_with(token));
+                    battle.combatants[c].statuses.extend(want);
+                }
+            }
+            staged.extend((phase == bw::Phase::Open).then(|| format!("trial:{}", row.trial().watch.token())));
+        }
+        for (k, hero) in [(0, "h1"), (1, "h3"), (2, "h4")] {
+            let held = row.kind == bw::Kind::Drowned && phase == bw::Phase::Open && (progress * 3.0).round() as usize <= k;
+            let worn = meld_proto::trials::HELD_TOKEN;
+            if let Some(c) = battle.combatants.iter().position(|c| c.id == hero && c.statuses.iter().any(|s| s == worn) != held) {
+                battle.combatants[c].statuses.retain(|s| s != worn);
+                battle.combatants[c].statuses.extend(held.then(|| worn.to_string()));
+            }
+        }
     }
     let hand = matches!(row.trial().watch, meld_proto::trials::Watch::Hands | meld_proto::trials::Watch::Poles);
     let pointed = match row.trial().watch {
@@ -1891,6 +1933,7 @@ pub(crate) fn mock_boss_words(
             marked: match row.kind {
                 bw::Kind::Burrow => stirs.map(|k| ["h3", "h1", "h4"][k].to_string()),
                 bw::Kind::Bowl => (!answered && progress > 0.5).then(|| pointed.clone()),
+                bw::Kind::Drowned | bw::Kind::Sunk => None,
                 _ => Some(pointed.clone()),
             },
             driven,
@@ -1924,7 +1967,7 @@ pub(crate) fn mock_boss_words(
             },
             spills: row.kind == bw::Kind::Breath && meld_proto::trials::CRACKED_RINGS.contains(&climbed(at)),
             goal: match row.kind {
-                bw::Kind::Pod | bw::Kind::Kneel | bw::Kind::Bowl | bw::Kind::Reach => 3,
+                bw::Kind::Pod | bw::Kind::Kneel | bw::Kind::Bowl | bw::Kind::Sunk | bw::Kind::Reach => 3,
                 bw::Kind::Signal | bw::Kind::Feast => 4,
                 _ => 5,
             },
@@ -2002,6 +2045,19 @@ pub(crate) fn mock_boss_words(
             continue;
         }
         if row.kind == bw::Kind::Burrow {
+            continue;
+        }
+        if row.kind == bw::Kind::Drowned {
+            let gone = (progress * 3.0).round() as usize > k || words.input.as_ref().is_some_and(|i| i.phase != bw::Phase::Open);
+            let mut want = vec![meld_proto::trials::SUMMONED_TOKEN.to_string()];
+            want.extend((!gone).then(|| format!("{}{}", meld_proto::trials::HOLDS_TOKEN, ["h1", "h3", "h4"][k])));
+            if battle.combatants[c].statuses != want {
+                battle.combatants[c].statuses = want;
+            }
+            let hp = if gone { 0 } else { 60 };
+            if battle.combatants[c].hp != hp {
+                battle.combatants[c].hp = hp;
+            }
             continue;
         }
         let k = k % 2;
