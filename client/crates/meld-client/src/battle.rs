@@ -3233,7 +3233,7 @@ pub(crate) fn rebuild_command_menu(
             .get(menu.cursor)
             .map(|e| {
                 let numbers = match e.action {
-                    EntryAction::Item(kind) => roster.supply_lines(kind).join("\n"),
+                    EntryAction::Item(kind) => roster.supply_effect(kind).to_string(),
                     _ => roster.effect(e.action.skill_key().unwrap_or_default()).to_string(),
                 };
                 (e.tooltip.clone(), numbers)

@@ -234,9 +234,6 @@ pub(crate) fn mock_battle_setup(
             statuses: vec![],
         },
     ];
-    roster.heroes = battle.combatants.iter().filter(|c| battle.your_ids.contains(&c.id)).map(|c| {
-        meld_client::net::HeroLine { max_hp: c.max_hp, ..crate::menu::hero_in_town(c.name.clone(), String::new(), false) }
-    }).collect();
     let asked = party_flag().unwrap_or_default();
     for (c, class) in battle.combatants.iter_mut().filter(|c| c.is_player).zip(asked.split(',').filter(|k| !k.is_empty())) {
         c.statuses.retain(|s| !s.starts_with("class:"));
