@@ -1996,6 +1996,8 @@ struct PartyRoster {
     ability_costs: HashMap<String, i32>,
     /// Ability key to the share of a turn it takes, for the ones that do.
     ability_knocks: HashMap<String, f32>,
+    /// What every item does, from the server: how much of it is in `balance.toml`.
+    supplies: Vec<meld_proto::realtime::supplies::Supply>,
     /// How far along a creature has to be for any blow to send it back, and by how much.
     cut_off: (f32, f32),
 }
@@ -2008,6 +2010,21 @@ impl PartyRoster {
 
     fn knock(&self, key: &str) -> Option<f32> {
         self.ability_knocks.get(key).copied()
+    }
+
+    fn supply(&self, kind: &str) -> Option<&meld_proto::realtime::supplies::Supply> {
+        self.supplies.iter().find(|s| s.key == kind)
+    }
+
+    /// The HP `hero` would stand to get from `kind`, before what they are missing caps it.
+    fn supply_hp(&self, kind: &str, hero: &meld_client::net::HeroLine) -> Option<i32> {
+        let share = self.supply(kind)?.hp_share?;
+        (hero.max_hp > 0).then(|| ((f64::from(hero.max_hp) * share).round() as i32).clamp(1, hero.max_hp))
+    }
+
+    /// What the item `kind` really does, in one line; nothing for anything else.
+    fn supply_effect(&self, kind: &str) -> &str {
+        self.supply(kind).map_or("", |s| &s.effect)
     }
 
     /// `key`'s Adrenaline cost, if it has one (Hunter skills only).
@@ -4214,6 +4231,19 @@ mod tests {
     const STEADY: meld_proto::tactics::Tactic = Some(meld_proto::tactics::Stance::Steady);
 
     #[test]
+    fn the_items_page_in_a_fight_says_what_the_item_really_does() {
+        let mut app = fight_with([None; 4]);
+        app.add_systems(Update, crate::battle::rebuild_command_menu.after(crate::battle::menu_keyboard));
+        app.world_mut().resource_mut::<RunBackpack>().pouches = vec![vec![("bloom_salve".into(), 1)]; 2];
+        app.world_mut().resource_mut::<PartyRoster>().supplies =
+            vec![meld_proto::realtime::supplies::Supply { key: "bloom_salve".into(), effect: "Heals 40% of max HP.".into(), hp_share: Some(0.4) }];
+        press(&mut app, None);
+        press(&mut app, Some(KeyCode::KeyI));
+        let said: Vec<String> = app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect();
+        assert!(said.iter().any(|t| t.contains("Heals 40% of max HP.")), "{said:?}");
+    }
+
+    #[test]
     fn only_a_hero_who_follows_orders_is_asked_for_them() {
         let mut app = fight_with([STEADY, None, None, None]);
         press(&mut app, None);
@@ -4302,6 +4332,23 @@ mod potion_menu_tests {
 
     fn held(pairs: &[(&str, i32)]) -> Vec<(String, i32)> {
         pairs.iter().map(|(k, q)| ((*k).to_string(), *q)).collect()
+    }
+
+    #[test]
+    fn a_heal_is_worked_out_for_the_hero_who_would_drink_it() {
+        use meld_proto::realtime::supplies::Supply;
+        let hero = |max_hp| meld_client::net::HeroLine { max_hp, ..menu::hero_in_town("Ana".into(), "hunter".into(), false) };
+        let roster = PartyRoster {
+            supplies: vec![
+                Supply { key: "bloom_salve".into(), effect: "Heals 40% of max HP.".into(), hp_share: Some(0.4) },
+                Supply { key: "ghostdust".into(), effect: "+20% chance to dodge.".into(), hp_share: None },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(roster.supply_hp("bloom_salve", &hero(60)), Some(24));
+        assert_eq!(roster.supply_hp("bloom_salve", &hero(0)), None, "in town nobody has any health yet");
+        assert_eq!(roster.supply_hp("ghostdust", &hero(60)), None);
+        assert_eq!((roster.supply_effect("ghostdust"), roster.supply_effect("bog_myrrh")), ("+20% chance to dodge.", ""));
     }
 
     #[test]

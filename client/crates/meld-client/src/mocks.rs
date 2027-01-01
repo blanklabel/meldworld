@@ -70,7 +70,7 @@ pub(crate) fn mock_battle_setup(
     mut hitfx: ResMut<HitFx>,
     mut target: ResMut<BattleTarget>,
     mut flash: ResMut<AtbFlash>,
-    mut roster: ResMut<PartyRoster>,
+    (mut roster, mut backpack): (ResMut<PartyRoster>, ResMut<crate::RunBackpack>),
     mut perks: ResMut<PerksRes>,
     mut scene: ResMut<crate::world_render::DungeonSceneRes>,
     mut next: ResMut<NextState<Screen>>,
@@ -98,6 +98,15 @@ pub(crate) fn mock_battle_setup(
     ] {
         roster.ability_effects.insert(key.to_string(), effect.to_string());
     }
+    // The same for items, and something in every pouch: `MELD_BATTLE=items` opens that page.
+    for (key, effect, hp_share) in [
+        ("bloom_salve", "Heals 40% of max HP. Does not revive.", Some(0.4)),
+        ("waking_salt", "Revives a fallen hero with 35% of max HP.", Some(0.35)),
+        ("mending_draught", "Heals 2 HP every 2s, fading: about 9 HP in all. Only in a fight.", None),
+    ] {
+        roster.supplies.push(meld_proto::realtime::supplies::Supply { key: key.into(), effect: effect.into(), hp_share });
+    }
+    backpack.pouches = vec![roster.supplies.iter().map(|s| (s.key.clone(), 2)).collect(); 4];
     // Seed a fresh ATB-ready flash on h1 so the "turn's up" pop shows statically.
     flash.age.insert("h1".to_string(), 0.06);
     // Freeze mid-impact so the hit flash + recoil (grendel) and the attacker lunge

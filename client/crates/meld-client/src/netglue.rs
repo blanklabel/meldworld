@@ -180,6 +180,7 @@ pub(crate) fn pump_net(
             ServerMsg::Perks { perks: p } => perks.0 = p,
             ServerMsg::Worn(w) => announce.wardrobe.0 = w,
             ServerMsg::Tactics(t) => announce.auto.told(t),
+            ServerMsg::Supplies(s) => roster.supplies = s,
             ServerMsg::OnboardingStatus { town_seen, run_seen, lessons } => {
                 *announce.coach = crate::delve_coach::DelveCoach::recalling(&lessons);
                 announce.tutorial.loaded = true;
@@ -310,7 +311,7 @@ pub(crate) fn pump_net(
                     || g.reach_level.is_some()
                     || g.time_limit_ms.is_some()
                     || g.survive_ms.is_some()
-                    || g.packs_left.is_some()
+                    || g.elites_left.is_some()
                     || g.shop;
                 if dungeon_scene.goal.as_ref().is_some_and(|old| old.floor != g.floor) {
                     dungeon_scene.shop = None;
