@@ -71,7 +71,7 @@ pub const PERKS: &[PerkDef] = &[
         class: "hunter",
         name: "Prey-Sense",
         venue: Venue::Both,
-        text: "in a delve, how many are in a group and what they are, and what a boss is weak to; in the world, a monster's level, then its HP",
+        text: "in a delve, how many are in a group and what they are, and what a boss is weak to and strong against; in the world, a monster's level, then its HP",
     },
     PerkDef {
         key: "hunter_threat",
