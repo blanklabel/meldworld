@@ -18,7 +18,7 @@ from make_pyrewarden_looks import Warden, hue, whole
 from make_railway import BRASS, IRON, RUST, SOOT, Scene, ball, box, capsule, cone, oval, render, ring
 from make_slimeling import WAYS
 
-CLIPS = ["attack", "cast"]
+CLIPS = ["attack", "cast", "idle"]
 HOT = [(18, 10, 12), (46, 24, 24), (78, 38, 30), (118, 54, 34), (168, 80, 36), (222, 124, 48), (255, 186, 92)]
 FIRE = [(255, 248, 210), (255, 214, 96), (255, 146, 34), (222, 74, 18), (138, 30, 16)]
 OFF = [(10, 11, 15), (24, 27, 35), (40, 45, 56), (58, 65, 78), (80, 88, 102), (106, 115, 128), (142, 150, 160)]
