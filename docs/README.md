@@ -4,7 +4,9 @@ All design, spec, planning, proposal, and status docs for MELDWORLD. (The only
 markdown that stays at the repo root is [`AGENTS.md`](../AGENTS.md)/`CLAUDE.md` —
 the agent convention-of-record — and the repo [`README.md`](../README.md).)
 
-Read [`AGENTS.md`](../AGENTS.md) first if you're an agent; it's the map. This index
+Read [`AGENTS.md`](../AGENTS.md) first if you're an agent; it's the map.
+What we learned about each part of the game is in [`agents/`](agents/), one file per area,
+indexed in `AGENTS.md`. This index
 is the human table of contents.
 
 ## Start here
