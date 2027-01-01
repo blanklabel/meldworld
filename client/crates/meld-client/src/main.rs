@@ -1996,6 +1996,8 @@ struct PartyRoster {
     ability_costs: HashMap<String, i32>,
     /// Ability key to the share of a turn it takes, for the ones that do.
     ability_knocks: HashMap<String, f32>,
+    /// What every item does, from the server: how much of it is in `balance.toml`.
+    supplies: Vec<meld_proto::realtime::supplies::Supply>,
     /// How far along a creature has to be for any blow to send it back, and by how much.
     cut_off: (f32, f32),
 }
@@ -2008,6 +2010,29 @@ impl PartyRoster {
 
     fn knock(&self, key: &str) -> Option<f32> {
         self.ability_knocks.get(key).copied()
+    }
+
+    fn supply(&self, kind: &str) -> Option<&meld_proto::realtime::supplies::Supply> {
+        self.supplies.iter().find(|s| s.key == kind)
+    }
+
+    /// The HP `hero` would stand to get from `kind`, before what they are missing caps it.
+    fn supply_hp(&self, kind: &str, hero: &meld_client::net::HeroLine) -> Option<i32> {
+        let share = self.supply(kind)?.hp_share?;
+        (hero.max_hp > 0).then(|| ((f64::from(hero.max_hp) * share).round() as i32).clamp(1, hero.max_hp))
+    }
+
+    /// What `kind` does, and what that comes to for each hero while there is a party to ask of.
+    fn supply_lines(&self, kind: &str) -> Vec<String> {
+        let Some(s) = self.supply(kind) else {
+            return Vec::new();
+        };
+        let each: Vec<String> = self
+            .heroes
+            .iter()
+            .filter_map(|h| Some(format!("{} {} HP", h.name, self.supply_hp(kind, h)?)))
+            .collect();
+        std::iter::once(s.effect.clone()).chain((!each.is_empty()).then(|| each.join(", "))).collect()
     }
 
     /// `key`'s Adrenaline cost, if it has one (Hunter skills only).
@@ -4214,6 +4239,19 @@ mod tests {
     const STEADY: meld_proto::tactics::Tactic = Some(meld_proto::tactics::Stance::Steady);
 
     #[test]
+    fn the_items_page_in_a_fight_says_what_the_item_really_does() {
+        let mut app = fight_with([None; 4]);
+        app.add_systems(Update, crate::battle::rebuild_command_menu.after(crate::battle::menu_keyboard));
+        app.world_mut().resource_mut::<RunBackpack>().pouches = vec![vec![("bloom_salve".into(), 1)]; 2];
+        app.world_mut().resource_mut::<PartyRoster>().supplies =
+            vec![meld_proto::realtime::supplies::Supply { key: "bloom_salve".into(), effect: "Heals 40% of max HP.".into(), hp_share: Some(0.4) }];
+        press(&mut app, None);
+        press(&mut app, Some(KeyCode::KeyI));
+        let said: Vec<String> = app.world_mut().query::<&Text>().iter(app.world()).map(|t| t.0.clone()).collect();
+        assert!(said.iter().any(|t| t.contains("Heals 40% of max HP.")), "{said:?}");
+    }
+
+    #[test]
     fn only_a_hero_who_follows_orders_is_asked_for_them() {
         let mut app = fight_with([STEADY, None, None, None]);
         press(&mut app, None);
@@ -4302,6 +4340,26 @@ mod potion_menu_tests {
 
     fn held(pairs: &[(&str, i32)]) -> Vec<(String, i32)> {
         pairs.iter().map(|(k, q)| ((*k).to_string(), *q)).collect()
+    }
+
+    #[test]
+    fn an_item_says_what_it_gives_each_hero() {
+        use meld_proto::realtime::supplies::Supply;
+        let hero = |name: &str, max_hp| meld_client::net::HeroLine { max_hp, ..menu::hero_in_town(name.into(), "hunter".into(), false) };
+        let mut roster = PartyRoster {
+            heroes: vec![hero("Ana", 60), hero("Bo", 34)],
+            supplies: vec![
+                Supply { key: "bloom_salve".into(), effect: "Heals 40% of max HP.".into(), hp_share: Some(0.4) },
+                Supply { key: "ghostdust".into(), effect: "+20% chance to dodge.".into(), hp_share: None },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(roster.supply_lines("bloom_salve"), ["Heals 40% of max HP.", "Ana 24 HP, Bo 14 HP"]);
+        assert_eq!(roster.supply_lines("ghostdust"), ["+20% chance to dodge."]);
+        // In town nobody has a level or any health to work it out from.
+        roster.heroes = vec![hero("Ana", 0)];
+        assert_eq!(roster.supply_lines("bloom_salve").len(), 1);
+        assert!(roster.supply_lines("bog_myrrh").is_empty());
     }
 
     #[test]

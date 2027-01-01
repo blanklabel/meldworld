@@ -89,6 +89,13 @@ pub fn cell_center(x: usize, y: usize) -> Position {
     Position { x: x as f64 + 0.5, y: y as f64 + 0.5 }
 }
 
+/// The compass point `(dx, dy)` lies toward, with north up the map.
+fn bearing(dx: f64, dy: f64) -> &'static str {
+    const POINTS: [&str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+    let turns = dx.atan2(-dy) / std::f64::consts::TAU;
+    POINTS[(turns * 8.0).round().rem_euclid(8.0) as usize % 8]
+}
+
 /// The grid cell a position falls in, or `None` if it is off-grid (negative).
 fn cell_of(p: Position) -> Option<(usize, usize)> {
     if p.x < 0.0 || p.y < 0.0 {
@@ -831,7 +838,7 @@ impl DungeonInstance {
         (!goals.beat_boss || self.bosses_beaten(floor))
             && goals.reach_level.is_none_or(|l| level >= l)
             && (goals.survive.is_none() || self.held.contains(&floor))
-            && (!goals.clear || self.packs_left(floor) == 0)
+            && (!goals.hunt_elites || self.elites_left(floor) == 0)
     }
 
     /// Whether `(floor, x, y)` is part of a way on that is shut to `player_id`.
@@ -1522,23 +1529,38 @@ impl DungeonInstance {
             c.beaten(id);
         }
         let floor = at.map(|f| self.def.last_level(f));
-        let cleared = floor.is_some_and(|f| self.def.floor_goals(f).clear);
+        let hunted = self.has_elite(id) && floor.is_some_and(|f| self.def.floor_goals(f).hunt_elites);
         let once = self.banquet.as_ref().is_some_and(|b| b.is_under_the_table(id));
-        if self.def.delve && pack && !waited_on && !cleared && !once {
+        if self.def.delve && pack && !waited_on && !hunted && !once {
             self.fallen.insert(id.to_string(), now_ms);
         }
     }
 
-    /// The packs on `floor` and the levels above it that are still standing, for a clear
-    /// goal (DG-36).
-    pub fn packs_left(&self, floor: usize) -> usize {
+    /// Where each elite still standing on `floor` is, on any of its levels.
+    fn elites_up(&self, floor: usize) -> impl Iterator<Item = (usize, Position)> + '_ {
         let span = self.def.floor_span(floor);
         self.def
             .placements
             .iter()
-            .filter(|p| span.contains(&p.floor) && matches!(self.def.objects.get(&p.id), Some(ObjectKind::Spawn { .. })))
-            .filter(|p| !self.active.contains(&p.id))
-            .count()
+            .filter(move |p| span.contains(&p.floor) && self.has_elite(&p.id) && !self.active.contains(&p.id))
+            .map(|p| self.packs.get(&p.id).map_or((p.floor, cell_center(p.x, p.y)), |b| (b.floor, b.pos)))
+    }
+
+    /// The elites on `floor` still standing, for a hunt (DG-219).
+    pub fn elites_left(&self, floor: usize) -> usize {
+        self.elites_up(floor).count()
+    }
+
+    /// Which way the nearest elite on `floor` is from `player_id`, as the floor map is drawn:
+    /// `north-east`, or `level 2` when none is left on the level they are on.
+    pub fn way_to_elite(&self, player_id: &str, floor: usize) -> Option<String> {
+        let o = self.occupants.get(player_id)?;
+        let here = self.elites_up(floor).filter(|(level, _)| *level == o.floor).map(|(_, at)| at);
+        if let Some(at) = here.min_by(|a, b| a.distance_to(&o.pos).total_cmp(&b.distance_to(&o.pos))) {
+            return Some(bearing(at.x - o.pos.x, at.y - o.pos.y).to_string());
+        }
+        let level = self.elites_up(floor).map(|(level, _)| level).min_by_key(|l| l.abs_diff(o.floor))?;
+        Some(format!("level {}", self.def.place_of(level).1))
     }
 
     /// Stand up every pack that fell `after_ms` ago or longer, except where a player is
@@ -4282,8 +4304,8 @@ mod delve_tests {
         assert!(picked.len() > 15, "only {} layouts in 40 descents", picked.len());
     }
 
-    fn goal_floor(goals: &str) -> DungeonDef {
-        let src = format!(
+    fn goal_source(goals: &str) -> String {
+        format!(
             r#"
 name = "goalroom"
 biome = "forest"
@@ -4313,8 +4335,11 @@ grid = """
 ##########
 """
 "#
-        );
-        meld_dungeon_content::parse_and_validate(&src).expect("valid")
+        )
+    }
+
+    fn goal_floor(goals: &str) -> DungeonDef {
+        meld_dungeon_content::parse_and_validate(&goal_source(goals)).expect("valid")
     }
 
     /// Walk `pid` east along floor 0's corridor until they stop or change floor.
@@ -4356,21 +4381,50 @@ grid = """
         assert!(!d.way_on_open("weak", 0));
     }
 
-    /// DG-36: a clear floor's way on opens once every pack on it is beaten, and on it a
-    /// beaten pack stays down.
+    /// DG-219: a hunt's way on opens once the floor's elites are beaten, whoever else still
+    /// stands, and only the elites stay down.
     #[test]
-    fn a_clear_floor_opens_when_every_pack_is_down_and_they_stay_down() {
-        let def = goal_floor("clear = true");
-        let mut d = DungeonInstance::new(1, &def, 0, 0);
+    fn a_hunt_opens_when_its_elites_are_down_and_only_they_stay_down() {
+        let two_packs = goal_source("hunt_elites = true")
+            .replace("#>.g.b..s#", "#>g.gb..s#")
+            .replace("\"spawn W1\"", "\"spawn * 2\"")
+            .replace("[spawn.W1]\ncount = 2\n", "");
+        let def = meld_dungeon_content::parse_and_validate(&two_packs).expect("valid");
+        let mut d = DungeonInstance::new(1, &def, 0, 0).with_elites(20);
         d.enter("p");
-        assert_eq!(d.packs_left(0), 1);
-        assert!(!d.way_on_open("p", 0), "the pack still stands");
-        d.activate("W1");
-        d.fell("W1", 1_000);
-        assert_eq!(d.packs_left(0), 0);
-        assert!(d.way_on_open("p", 0), "the floor is clear");
-        assert_eq!(d.respawn(10_000_000, 1, 0.0), 0, "nothing gets back up on a clear floor");
-        assert!(d.way_on_open("p", 0));
+        let packs: Vec<Id> = def.placements.iter().map(|p| p.id.clone()).filter(|id| matches!(def.objects[id], ObjectKind::Spawn { .. })).collect();
+        let (elite, other) = (packs.iter().find(|id| d.has_elite(id)).unwrap(), packs.iter().find(|id| !d.has_elite(id)).unwrap());
+        assert_eq!(d.elites_left(0), 1);
+        d.activate(other);
+        d.fell(other, 1_000);
+        assert!(!d.way_on_open("p", 0), "the elite still stands");
+        assert_eq!(d.respawn(10_000_000, 1, 0.0), 1, "an ordinary pack gets back up");
+        d.activate(elite);
+        d.fell(elite, 1_000);
+        assert_eq!((d.elites_left(0), d.way_to_elite("p", 0)), (0, None));
+        assert!(d.way_on_open("p", 0), "with the other pack standing");
+        assert_eq!(d.respawn(10_000_000, 1, 0.0), 0, "an elite stays down");
+    }
+
+    #[test]
+    fn a_hunt_says_which_way_the_nearest_elite_is() {
+        let turns = [(0.0, -5.0, "north"), (4.0, -4.0, "north-east"), (9.0, 1.0, "east"), (3.0, 3.0, "south-east"),
+            (0.0, 2.0, "south"), (-2.0, 2.0, "south-west"), (-7.0, 0.0, "west"), (-7.0, -0.1, "west"), (-3.0, -3.0, "north-west")];
+        for (dx, dy, says) in turns {
+            assert_eq!(bearing(dx, dy), says, "{dx} {dy}");
+        }
+        let def = meld_dungeon_content::by_name("underfold").unwrap();
+        let first = (0..def.grids.len()).find(|&f| def.last_level(f) != f && !def.grids[f].continues).expect("a floor of several levels");
+        let (mut d, last) = (DungeonInstance::new(1, def, 0, 0).roll(3, 12.5).with_elites(20), def.last_level(first));
+        d.enter("p");
+        let at = d.elites_up(last).next().expect("an elite").0;
+        let away = def.floor_span(first).find(|&l| d.elites_up(last).all(|(on, _)| on != l));
+        d.set_pos("p", at, Position::new(0.0, 0.0));
+        assert!(!d.way_to_elite("p", last).unwrap().contains("level"));
+        if let Some(away) = away {
+            d.set_pos("p", away, Position::new(0.0, 0.0));
+            assert!(d.way_to_elite("p", last).unwrap().starts_with("level "));
+        }
     }
 
     #[test]

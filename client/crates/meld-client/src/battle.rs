@@ -75,10 +75,15 @@ pub(crate) fn enter_battle(
     if !battle_mockup_flag() {
         target.selected = None;
     }
-    // `MELD_BATTLE=skills` wants the Skill page, which is the one with tooltips on it.
+    // `MELD_BATTLE=skills` and `=items` want the pages with tooltips on them.
     // The mock sets it at startup and this reset would undo it.
-    if std::env::var("MELD_BATTLE").as_deref() == Ok("skills") {
-        menu.level = MenuLevel::Skills;
+    let page = match std::env::var("MELD_BATTLE").as_deref() {
+        Ok("skills") => Some(MenuLevel::Skills),
+        Ok("items") => Some(MenuLevel::Items),
+        _ => None,
+    };
+    if let Some(level) = page {
+        menu.level = level;
         menu.dirty = true;
     }
 }
@@ -3227,8 +3232,11 @@ pub(crate) fn rebuild_command_menu(
         )
             .get(menu.cursor)
             .map(|e| {
-                let key = e.action.skill_key().unwrap_or_default();
-                (e.tooltip.clone(), roster.effect(key).to_string())
+                let numbers = match e.action {
+                    EntryAction::Item(kind) => roster.supply_lines(kind).join("\n"),
+                    _ => roster.effect(e.action.skill_key().unwrap_or_default()).to_string(),
+                };
+                (e.tooltip.clone(), numbers)
             })
             .unwrap_or_default(),
     };

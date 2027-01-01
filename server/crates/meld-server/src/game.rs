@@ -22,7 +22,7 @@ use meld_proto::common::{Combatant, ItemStack, LootGear, Position};
 use meld_proto::enums::*;
 use meld_proto::realtime::{
     battle as wb, chat as wc, lobby as wl, look as wk, tactics as tk, movement as wm, onboarding as wo, run as wr,
-    session as ws, world as ww, Message,
+    session as ws, supplies as wsu, world as ww, Message,
 };
 use meld_proto::styles::Wearing;
 use meld_proto::RawEnvelope;
@@ -4711,7 +4711,8 @@ impl WorldActor {
             boss_beaten: goals.beat_boss.then(|| d.bosses_beaten(floor)),
             reach_level: goals.reach_level,
             survive_ms: goals.survive.map(|s| u64::from(s) * 1000),
-            packs_left: goals.clear.then(|| d.packs_left(floor) as u32),
+            elites_left: goals.hunt_elites.then(|| d.elites_left(floor) as u32),
+            elite_way: goals.hunt_elites.then(|| d.way_to_elite(pid, floor)).flatten(),
             short,
             time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
             shaking_ms: goals.time_limit.map(|s| meld_dungeon_run::last_of(s, self.balance.worldgen.delve_shaking_secs, meld_dungeon_run::SHAKING_SHARE)),
@@ -13612,6 +13613,8 @@ impl GameState {
     async fn flush_hero_loads(&mut self) {
         let loads: Vec<String> = std::mem::take(&mut self.pending_hero_load);
         for pid in loads {
+            let known = wsu::Known { supplies: meld_run::item_effects::supplies(&self.balance) };
+            self.dispatch(vec![out_msg(&pid, &known)]);
             if let Ok(uid) = Uuid::parse_str(&pid) {
                 if let Ok(names) = self.db.get_hero_names(uid).await {
                     if !names.is_empty() {
@@ -17374,7 +17377,7 @@ impl WorldActor {
                     leveled.push(pid.clone());
                     level_ups.push((pid.clone(), *before, now));
                     // A level-up tops up the LIVING and raises nobody: the dead
-                    // come back on a Waking Salt, not on someone else's good
+                    // come back on a Soul Urn, not on someone else's good
                     // fortune. (`hero_hp` at 0 is a fallen hero.)
                     if let (Some(classes), Some(hps)) =
                         (inst.party_classes.get(pid).cloned(), inst.hero_hp.get_mut(pid))
@@ -17622,7 +17625,7 @@ impl WorldActor {
                         ));
                     }
                     // The world also sprinkles the two progression consumables: an
-                    // Insight Mote (XP you choose who to spend on) and a Waking Salt
+                    // Insight Mote (XP you choose who to spend on) and a Soul Urn
                     // (the only way a fallen hero stands back up, now that a level-up
                     // raises nobody). Separate rolls off separate seeds so one lucky
                     // number cannot hand out both.
@@ -21271,6 +21274,18 @@ mod sharding_tests {
     }
 
     #[tokio::test]
+    async fn a_player_is_told_what_every_item_does_as_they_connect() {
+        let (mut g, mut rxs, ids) = router(1).await;
+        g.pending_hero_load.push(ids[0].clone());
+        g.flush_hero_loads().await;
+        let sent = std::iter::from_fn(|| rxs[0].try_recv().ok()).find(|m| m.contains(wsu::Known::TYPE)).expect("never told");
+        let raw: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        let known: wsu::Known = serde_json::from_value(raw["payload"].clone()).unwrap();
+        assert_eq!(known.supplies, meld_run::item_effects::supplies(&g.balance));
+        assert_eq!(known.supplies.len(), meld_proto::consumables::CONSUMABLES.len());
+    }
+
+    #[tokio::test]
     async fn what_a_player_wears_is_back_on_when_they_log_in_again() {
         let (mut g, mut rxs, ids) = router(1).await;
         let account = g.db.register("orla", &Uuid::new_v4().to_string()).await.unwrap().player_id;
@@ -23747,6 +23762,28 @@ mod delve_tests {
         (1..500).find(|s| asks(instantiate_dungeon(&balance, def, 1, *s, 0).def().floor_goals(0))).expect("a seed")
     }
 
+    #[test]
+    fn a_hunt_floor_asks_for_its_elites_and_opens_on_the_last_of_them() {
+        let (mut w, key) = descend();
+        let seed = a_first_floor(|g| g.hunt_elites);
+        let mut d = instantiate_dungeon(&w.balance, meld_dungeon_content::by_name("underfold").unwrap(), key, seed, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        let elites: Vec<String> =
+            w.dungeons[&key].def().placements.iter().filter(|p| p.floor == 0).map(|p| p.id.clone()).filter(|id| w.dungeons[&key].has_elite(id)).collect();
+        assert!(elites.len() >= 2, "seed {seed}: {elites:?}");
+        for (down, id) in elites.iter().enumerate() {
+            let told = w.floor_goal_of("p1", 1, 100).expect("a goal");
+            assert_eq!((told.elites_left, told.way_on_open), (Some((elites.len() - down) as u32), false));
+            assert!(told.elite_way.is_some(), "which way the next one is");
+            let d = w.dungeons.get_mut(&key).unwrap();
+            d.activate(id);
+            d.fell(id, 1_000);
+        }
+        let told = w.floor_goal_of("p1", 1, 100).expect("a goal");
+        assert_eq!((told.elites_left, told.elite_way, told.way_on_open), (Some(0), None, true));
+    }
+
     #[ignore = "prints what standing still pays, before and after DG-48"]
     #[test]
     fn idling_table() {
@@ -23818,9 +23855,10 @@ mod delve_tests {
         w.respawn_delve_packs(after);
         assert!(w.dungeons[&key].is_active(&pack), "got up early");
         w.respawn_delve_packs(1_000 + after);
-        // The run's draw makes some first floors a clear (DG-36), where nothing gets up.
-        let clear = w.dungeons[&key].def().floor_goals(0).clear;
-        assert_eq!(w.dungeons[&key].is_active(&pack), clear, "got up on a clear floor, or never got up");
+        // The run's draw makes some first floors a hunt (DG-219), where an elite stays down.
+        let d = &w.dungeons[&key];
+        let hunted = d.def().floor_goals(0).hunt_elites && d.has_elite(&pack);
+        assert_eq!(d.is_active(&pack), hunted, "a hunted elite got up, or a pack never did");
         assert!(w.dungeons[&key].is_active(&boss), "a boss got up");
         // And it can be beaten again.
         w.dungeons.get_mut(&key).unwrap().activate(&pack);

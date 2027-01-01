@@ -411,6 +411,17 @@ def pile(c):
     return d
 
 
+def soul_urn(p):
+    clay, soul = (196, 120, 78), (132, 226, 236)
+    p.loop(5.5, 11.5, 3.5, 1.8, clay)
+    p.loop(18.5, 11.5, 3.5, 1.8, clay)
+    p.poly([(9, 9), (15, 9), (18, 12), (17, 16), (14, 20), (10, 20), (7, 16), (6, 12)], clay)
+    p.poly([(8, 20), (16, 20), (16, 22), (8, 22)], GOLD)
+    p.poly([(8, 7), (16, 7), (16, 9), (8, 9)], GOLD)
+    p.ball(12, 14, 2, 2.4, soul, False)
+    p.poly([(9.5, 5), (10.5, 2.5), (12.5, 0.5), (12.5, 2.5), (14.5, 4), (14, 7), (10, 7)], soul)
+
+
 def strand(c):
     def d(p):
         for k in (0, 5, 10):
@@ -1303,7 +1314,7 @@ HARMS = {
 ITEMS = {
     "elite_eye": elite_eye, "red_draw": red_draw,
     "chits": coin, "town_portal": scroll, "inn_rest": inn, "insight_mote": book,
-    "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": pile((232, 236, 244)),
+    "bloom_salve": jar((206, 88, 104)), "ichor_salve": jar((106, 142, 62)), "waking_salt": soul_urn,
     "clarity_draught": flask((108, 190, 226)), "panacea": flask((244, 206, 96)), "elixir": flask((236, 108, 196)),
     "bulwark_tonic": vial((92, 128, 196)), "cradle_tonic": vial((214, 160, 84)), "mending_draught": flask((214, 66, 72)),
     "verdant_draught": flask((96, 184, 84)), "stagblood_draught": flask((150, 40, 50)), "ghostdust": pile((186, 178, 226)),

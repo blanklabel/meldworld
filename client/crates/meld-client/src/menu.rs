@@ -769,7 +769,7 @@ pub(crate) fn render_main_menu(
                     match section {
                         MenuSection::Items if place == Place::Town => {
                             packed(col, &inv, wa);
-                            pack_from(col, &vault_potions(&inv), (depth == 1).then_some(menu.cursor), wa);
+                            pack_from(col, &vault_potions(&inv), (depth == 1).then_some(menu.cursor), &roster, wa);
                         }
                         MenuSection::Items => {
                             let shared = inventory_potions(&backpack);
@@ -803,6 +803,13 @@ pub(crate) fn render_main_menu(
                                     row.spawn(glass::text(format!("{}/{cap}", pouch.len()), 14.0, glass::DIM));
                                 });
                             }
+                            // A pouch shows pictures, and pressing one takes it back, so say here what they do.
+                            let carried: std::collections::BTreeSet<&String> =
+                                (0..heroes.len()).flat_map(|slot| backpack.pouch(slot).iter().map(|(kind, _)| kind)).collect();
+                            for kind in carried {
+                                col.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), flex_shrink: 0.0, ..default() })
+                                    .with_children(|row| item_says(row, kind, false, &roster, wa));
+                            }
                         }
                         MenuSection::Equipment => {
                             equipment_ledger(col, &inv.gear, &run_gear.gear, &heroes, menu.cursor, &reads.9, wa);
@@ -820,7 +827,7 @@ pub(crate) fn render_main_menu(
                                 t.spawn(glass::text(inv.chits.to_string(), 18.0, glass::INK));
                             });
                             packed(col, &inv, wa);
-                            pack_from(col, &inv.materials, (depth == 1).then_some(menu.cursor), wa);
+                            pack_from(col, &inv.materials, (depth == 1).then_some(menu.cursor), &roster, wa);
                         }
                         MenuSection::Map if place == Place::Delve => {
                             col.spawn(glass::text(dungeon.floor_name(), 18.0, glass::TITLE));
@@ -1006,6 +1013,7 @@ pub(crate) fn render_main_menu(
                             TextLayout::justify(Justify::Center),
                         ));
                         if let Some(def) = def {
+                            crate::counter_panel::does(col, def.key, &roster);
                             crate::counter_panel::slip(col, &[def.description.to_string()]);
                         }
                         // A revive aims at the FALLEN and every other potion at the
@@ -1049,6 +1057,9 @@ pub(crate) fn render_main_menu(
                                     reads.9.hero(&h.class_key, i).draw(row, wa, 36.0);
                                     row.spawn(glass::text(h.name.clone(), 18.0, if ok { glass::TEXT } else { glass::DIM }));
                                     row.spawn(Node { flex_grow: 1.0, ..default() });
+                                    if let Some(hp) = roster.supply_hp(&kind, h).filter(|_| ok) {
+                                        row.spawn(glass::text(format!("+{}", hp.min(h.max_hp - h.hp.max(0))), 14.0, glass::GOOD));
+                                    }
                                     crate::counter_panel::bar(row, h.hp, h.max_hp);
                                 });
                             }
@@ -1089,14 +1100,36 @@ fn packed(col: &mut ChildSpawnerCommands, inv: &InventoryData, wa: Option<&World
     });
 }
 
-fn pack_from(col: &mut ChildSpawnerCommands, piles: &[(String, i32)], cursor: Option<usize>, wa: Option<&WorldAssets>) {
+fn pack_from(col: &mut ChildSpawnerCommands, piles: &[(String, i32)], cursor: Option<usize>, roster: &PartyRoster, wa: Option<&WorldAssets>) {
     crate::counter_panel::heading(col, "In the Vault", None, wa);
     let say = if piles.is_empty() { "Nothing here yet." } else { "Press one to pack it." };
     col.spawn(glass::text(say, 14.0, glass::DIM));
+    // Pressing one packs it, so what an item does has to be read before that.
+    for (i, (kind, n)) in piles.iter().enumerate() {
+        if roster.supply(kind).is_none() {
+            continue;
+        }
+        let lit = cursor == Some(i);
+        col.spawn((Button, WithdrawButton { item_kind: kind.clone() }, glass::row_chip(lit))).with_children(|row| {
+            item_says(row, kind, lit, roster, wa);
+            row.spawn(glass::text(format!("x{n}"), 18.0, glass::TITLE));
+        });
+    }
     col.spawn(shelf()).with_children(|line| {
-        for (i, (kind, n)) in piles.iter().enumerate() {
+        for (i, (kind, n)) in piles.iter().enumerate().filter(|(_, (kind, _))| roster.supply(kind).is_none()) {
             let mut t = line.spawn((Button, WithdrawButton { item_kind: kind.clone() }, glass::tile(cursor == Some(i), TILE)));
             t.with_children(|b| pile(b, kind, *n, wa));
+        }
+    });
+}
+
+/// An item's picture, its name and what it really does, along one row.
+fn item_says(row: &mut ChildSpawnerCommands, kind: &str, lit: bool, roster: &PartyRoster, wa: Option<&WorldAssets>) {
+    crate::icons::spawn_icon(row, wa, kind, 48.0);
+    row.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }).with_children(|says| {
+        says.spawn(glass::text(crate::icons::display_name(kind), 18.0, if lit { glass::TITLE } else { glass::TEXT }));
+        if let Some(s) = roster.supply(kind) {
+            says.spawn(glass::text(s.effect.clone(), 14.0, glass::GOOD));
         }
     });
 }
