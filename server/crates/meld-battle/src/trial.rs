@@ -243,7 +243,25 @@ impl Battle {
     /// Whether `i` is holding a trial open that leaves it nothing but plain blows.
     pub(super) fn trial_only_strikes(&self, i: usize) -> bool {
         self.trial.as_ref().is_some_and(|t| t.boss == i)
+            && fights_as_he_always_did(&self.fighters[i].boss_kind)
             && self.opened().is_some_and(|o| o.row.mode == Mode::Channel)
+    }
+
+    /// A boss with moves of its own fills its bar quicker, or they would be all it ever did.
+    pub(super) fn boss_tempo(&self) -> Option<(usize, f64)> {
+        let t = self.trial.as_ref()?;
+        (!fights_as_he_always_did(&self.fighters[t.boss].boss_kind)).then_some((t.boss, t.tune.acts_quicker))
+    }
+
+    /// Whether the blow being dealt is that boss's own, in its turn or as its wind-up lands.
+    pub(super) fn strikes(&self, boss: usize) -> bool {
+        self.active_actor == Some(boss) || self.landing_by == Some(boss)
+    }
+
+    /// What pays for it: each blow of its own is softer. A missed move costs what it did.
+    fn acts_softer(&self, t: &TrialState) -> f64 {
+        let own = self.strikes(t.boss) && !fights_as_he_always_did(&self.fighters[t.boss].boss_kind);
+        if own { t.tune.acts_softer } else { 1.0 }
     }
 
     /// Dread refuses attacks, so it cannot land while a trial asks for them.
@@ -273,7 +291,7 @@ impl Battle {
             if self.enfolded(i) {
                 return 0.0;
             }
-            (1.0 + t.tune.grudge_wrath * held) * self.dying_power(t.boss) * self.grief_power(t.boss) * self.built_power(t.boss)
+            (1.0 + t.tune.grudge_wrath * held) * self.acts_softer(t) * self.dying_power(t.boss) * self.grief_power(t.boss) * self.built_power(t.boss)
         } else if open.is_some_and(|o| o.bodies.contains(&i)) || t.stages.kept.bodies.contains(&i) {
             if open.is_some_and(|o| o.row.watch.bodies_are_proof()) || self.is_of_the_choir(i) || self.focused_elsewhere(i) {
                 0.0
@@ -789,7 +807,9 @@ impl Battle {
             t.stages.storm.broken = false;
             t.open = Some(open);
         }
+        let kept = self.boss_tempo().map_or(0.0, |_| self.trial.as_ref().map_or(0.0, |t| t.tune.opens_charged));
         self.reset_gauge(boss);
+        self.fighters[boss].gauge = kept;
         self.show_trial();
         match self.trial_opening() {
             Some(Event::Resolved(mut res)) => {
@@ -1576,7 +1596,7 @@ pub(super) mod tests {
         let events = battle.tick();
         assert_eq!(battle.open_trial().map(|t| t.watch), Some(Watch::Plates));
         assert_eq!(said(&events, "trial_opened"), 1);
-        assert_eq!(battle.fighters[i].gauge, 0.0, "opening one spends the turn");
+        assert_eq!(battle.fighters[i].gauge, b.boss_trials.opens_charged, "opening one spends the turn, and it is on its way to the next");
         assert_eq!(token(&battle, "boss", "trial:").as_deref(), Some("plates"));
     }
 

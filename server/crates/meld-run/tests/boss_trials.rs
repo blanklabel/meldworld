@@ -145,6 +145,11 @@ fn set_up(
     battle_with(b, &m, classes, level, gear, seed)
 }
 
+/// What gear is found where a boss of `level` stands. A tier is 100 depth.
+fn own_tier(b: &Balance, level: i32) -> i32 {
+    (f64::from(level) * b.world_scaling.mlevel_divisor / 100.0) as i32
+}
+
 /// As `MELD_GEAR_TIER` dresses a hero.
 fn dressed(b: &Balance, class: CharacterClass, tier: i32, seed: u64) -> GearBonus {
     let mut on = GearBonus::default();
@@ -384,6 +389,8 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
 
 #[derive(Default)]
 struct Fought {
+    /// What the boss did with its own turns, beside its moves.
+    did: Vec<String>,
     won: Option<bool>,
     ticks: u64,
     /// Fraction.
@@ -411,6 +418,7 @@ fn fight(
     let mut next_order = vec![0; classes.len().div_ceil(PARTY)];
     let mut last_order = vec![0; classes.len()];
     let mut was_open = None;
+    let boss_id = battle.wire_combatants().1[0].combatant_id.clone();
     while out.won.is_none() && battle.tick_count() < TIME_LIMIT {
         let mut events = battle.tick();
         let open = battle.open_trial();
@@ -482,6 +490,13 @@ fn fight(
         for e in events {
             match e {
                 Event::Resolved(r) => {
+                    if r.actor_id == boss_id && r.effects.iter().any(|fx| !fx.status.as_deref().unwrap_or("").starts_with("trial_")) {
+                        match (r.action, r.ability.clone()) {
+                            (BattleActionKind::Attack, _) => out.did.push("plain".into()),
+                            (BattleActionKind::Skill, Some(a)) => out.did.push(a),
+                            _ => {}
+                        }
+                    }
                     for fx in r.effects.iter().filter(|fx| fx.kind == EffectKind::StatusApplied) {
                         match fx.status.as_deref() {
                             Some("trial_answered") => {
@@ -597,7 +612,8 @@ fn a_party_may_learn_late_but_not_never() {
     let mut wins = [0; 3];
     for cell in deepest() {
         for (sum, play) in wins.iter_mut().zip([Play::Answers, Play::Learns, Play::Ignores]) {
-            *sum += PARTIES.map(|(_, p)| played(&b, cell, p, cell.1, play, BY_HAND, FEW).wins).iter().sum::<u64>();
+            let gear = Some(own_tier(&b, cell.1));
+            *sum += PARTIES.map(|(_, p)| played_in(&b, cell, p, cell.1, gear, play, BY_HAND, FEW).wins).iter().sum::<u64>();
         }
     }
     let [answers, learns, never] = wins;
@@ -769,8 +785,7 @@ fn table_in_company_and_in_gear() {
         for players in [1, 2, 4] {
             show(cell, &format!("{players} players"), &MIXED.repeat(players), None);
         }
-        // A tier is 100 depth.
-        let tier = (f64::from(cell.1) * b.world_scaling.mlevel_divisor / 100.0) as i32;
+        let tier = own_tier(&b, cell.1);
         for (name, classes) in PARTIES {
             show(cell, &format!("{name}, geared"), classes, Some(tier));
         }
@@ -852,9 +867,11 @@ fn verdicts(
 ) -> Vec<(Watch, u32, u32)> {
     let pace = if play == Play::Auto { AT_ONCE } else { BY_HAND };
     let mut rows: Vec<_> = trials::trials_of(cell.0).map(|t| (t.watch, 0, 0)).collect();
+    // A party of its level on auto-battle falls before its move at half health opens.
+    let level = cell.1 + if cell.0 == "ashenleviathan" { 20 } else { 0 };
     for s in 0..fights {
-        let mut battle = set_up(b, cell, classes, cell.1, None, true, s * 7919 + 1);
-        for (watch, right) in fight(&mut battle, classes, cell.1, play, pace).verdicts {
+        let mut battle = set_up(b, cell, classes, level, None, true, s * 7919 + 1);
+        for (watch, right) in fight(&mut battle, classes, level, play, pace).verdicts {
             let row = rows.iter_mut().find(|r| r.0 == watch).expect("its own trial");
             row.1 += u32::from(right);
             row.2 += 1;
@@ -868,8 +885,9 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
     let b = Balance::load_default().unwrap();
     let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
     for cell in BOSSES.iter().chain(MAJOR).copied().chain([HIDDEN, ("briarlord", 5)]) {
-        // He fells most of them before a move of his has closed.
-        let fights = if cell == HIDDEN { FIGHTS } else { FEW };
+        // Most of them fall to these before many moves have closed.
+        let soon_over = cell == HIDDEN || cell.0 == "pyrewarden";
+        let fights = if soon_over { FIGHTS } else { FEW };
         for (name, classes) in every_party() {
             for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, fights) {
                 *asked.entry(watch).or_default() += of;
@@ -878,7 +896,8 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
         }
     }
     for t in trials::TRIALS {
-        assert!(asked.get(&t.watch).is_some_and(|n| *n >= 50), "{}: hardly asked", t.boss);
+        let of = asked.get(&t.watch).copied().unwrap_or(0);
+        assert!(of >= 50, "{} {:?}: asked only {of} times", t.boss, t.watch);
     }
 }
 
@@ -931,4 +950,66 @@ fn the_garden_fight_move_for_move() {
         }
     }
     println!("GARDEN {:016x}", all.finish());
+}
+
+/// Owner's rule: a boss attacks and casts as well as doing its special moves.
+#[test]
+fn a_boss_attacks_and_casts_around_its_moves() {
+    let b = Balance::load_default().unwrap();
+    for cell in deepest().chain(MAJOR.iter().copied()) {
+        for play in [Play::Answers, Play::Ignores] {
+            let (mut ticks, mut plain, mut casts) = (0u64, 0u32, 0u32);
+            for s in 0..FEW {
+                let level = cell.1 - ARRIVES_UNDER;
+                let mut battle = set_up(&b, cell, MIXED, level, None, true, s * 7919 + 1);
+                let f = fight(&mut battle, MIXED, level, play, BY_HAND);
+                let blows = f.did.iter().filter(|d| *d == "plain").count() as u32;
+                ticks += f.ticks;
+                plain += blows;
+                casts += f.did.len() as u32 - blows;
+            }
+            let a_minute = |n: u32| f64::from(n) * 600.0 / ticks as f64;
+            let said = format!("{cell:?} {play:?}: {:.1} plain and {:.1} cast a minute", a_minute(plain), a_minute(casts));
+            assert!(a_minute(plain + casts) >= 3.0, "{said}");
+            assert!(plain > 0 && a_minute(casts) >= 2.0, "{said}");
+        }
+    }
+}
+
+#[ignore = "prints what each boss does with its turns; TEMPO=quicker,softer,charged, UNDER=levels and GEARED=1 try others"]
+#[test]
+fn table_of_turns() {
+    let mut b = Balance::load_default().unwrap();
+    if let Ok(tempo) = std::env::var("TEMPO") {
+        let n: Vec<f64> = tempo.split(',').map(|n| n.parse().unwrap()).collect();
+        (b.boss_trials.acts_quicker, b.boss_trials.acts_softer, b.boss_trials.opens_charged) = (n[0], n[1], n[2]);
+    }
+    let under = std::env::var("UNDER").map_or(ARRIVES_UNDER, |u| u.parse().unwrap());
+    println!("{:<22} {:<8} {:>4} {:>5} {:>6} {:>6} {:>6} {:>7}  casts", "boss", "play", "won", "secs", "moves", "plain", "casts", "acts/m");
+    let geared = std::env::var("GEARED").is_ok();
+    for cell in deepest().chain(MAJOR.iter().copied()) {
+        for play in [Play::Answers, Play::Learns, Play::Ignores] {
+            let (mut won, mut n, mut t, mut moves) = (0u32, 0u32, 0u64, 0u32);
+            let mut did = std::collections::BTreeMap::<String, u32>::new();
+            for (_, classes) in PARTIES {
+                for s in 0..FEW {
+                    let level = cell.1 - under;
+                    let gear = geared.then(|| own_tier(&b, cell.1));
+                    let mut battle = set_up(&b, cell, classes, level, gear, true, s * 7919 + 1);
+                    let f = fight(&mut battle, classes, level, play, BY_HAND);
+                    won += u32::from(f.won == Some(true));
+                    (n, t, moves) = (n + 1, t + f.ticks, moves + f.opened);
+                    f.did.into_iter().for_each(|d| *did.entry(d).or_default() += 1);
+                }
+            }
+            let plain = did.remove("plain").unwrap_or(0);
+            let casts: u32 = did.values().sum();
+            let each = |x: u32| f64::from(x) / f64::from(n);
+            println!(
+                "{:<22} {:<8} {:>3.0}% {:>5.0} {:>6.1} {:>6.1} {:>6.1} {:>7.1}  {did:?}",
+                format!("{} {}", cell.0, cell.1), format!("{play:?}"), 100.0 * each(won), t as f64 / f64::from(n) / 10.0,
+                each(moves), each(plain), each(casts), f64::from(plain + casts) * 600.0 / t as f64,
+            );
+        }
+    }
 }

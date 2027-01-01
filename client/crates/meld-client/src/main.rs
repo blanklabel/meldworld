@@ -1068,7 +1068,7 @@ fn main() {
                 (glow_practice_nodes, update_reach_halo),
                 // Overworld class perks ("party sense").
                 update_explorer_lamp,
-                (update_mob_nameplates, read_a_pack).chain(),
+                (update_mob_nameplates, read_a_plate).chain(),
                 (
                     minimap::track_map_view,
                     minimap::repaint.run_if(world_render::above_ground),
