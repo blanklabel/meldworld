@@ -24,13 +24,15 @@ pub(super) struct Stages {
     pub(super) kept: kept::Kept,
     pub(super) flock: congregation::Flock,
     pub(super) mane: magnet::Mane,
+    pub(super) choir: choir::Choir,
+    pub(super) worm: worm::Worm,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), graves: Default::default(), flock: Default::default(), mane: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), flock: Default::default(), mane: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -168,6 +170,11 @@ impl Battle {
         f.holds_at = (f64::from(f.max_hp) * share).ceil() as i32;
     }
 
+    /// A boss put on a skittish creature would run before its last stage was over.
+    pub(super) fn fights_in_stages(&self, i: usize) -> bool {
+        self.trial.as_ref().is_some_and(|t| t.boss == i && t.stages.now().is_some())
+    }
+
     pub(super) fn at_its_least(&self, boss: usize) -> bool {
         let f = &self.fighters[boss];
         f.holds_at > 0 && f.hp <= f.holds_at
@@ -202,6 +209,7 @@ impl Battle {
         f.channel = None;
         let hp = f.hp;
         self.reset_gauge(boss);
+        self.never_reached();
         if let Some(t) = self.trial.as_mut() {
             t.stages.storm = storm::Storm { most: hp, ..Default::default() };
             (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
@@ -293,6 +301,8 @@ impl Battle {
             Watch::Volley => o.hands.shots.is_empty() && o.hands.wasted && o.hands.missed == 0,
             Watch::Chained => o.tie.ends.iter().any(|e| self.fighters[*e].kind == CombatantKind::Player && !self.can_answer(*e)),
             Watch::Prey => o.hunt.over && o.hunt.lost && o.hunt.missed == 0,
+            Watch::Reach | Watch::Patched | Watch::Passed | Watch::Under | Watch::Inhale => self.able().is_empty(),
+            Watch::Both => o.mark.is_none_or(|m| !self.can_answer(m)),
             Watch::Wings => !o.tie.opened && o.mark.is_some_and(|m| !self.can_answer(m)),
             _ => false,
         }

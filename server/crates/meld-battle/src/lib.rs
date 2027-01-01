@@ -40,9 +40,21 @@ mod room;
 mod sorrow;
 mod storm;
 mod kept;
+mod scrap;
+mod choir;
+mod cinders;
+mod worm;
 mod gloam;
 #[cfg(test)]
 mod gloam_tests;
+#[cfg(test)]
+mod scrap_tests;
+#[cfg(test)]
+mod choir_tests;
+#[cfg(test)]
+mod cinders_tests;
+#[cfg(test)]
+mod worm_tests;
 mod tells;
 mod stages;
 #[cfg(test)]
@@ -2233,6 +2245,7 @@ impl Battle {
         let form_tune = self.form_tune.clone();
         let now = self.tick_count;
         let cracked = self.trial_cracked();
+        let drag: Vec<f64> = (0..n).map(|i| self.plates_drag(i)).collect();
         let boss_tempo = self.boss_tempo();
         for i in 0..n {
             let f = &mut self.fighters[i];
@@ -2307,7 +2320,7 @@ impl Battle {
                 * if f.fade.is_some() { fade_mult } else { 1.0 }
                 * f.form.map_or(1.0, |f| forms::speed(&form_tune, f));
             f.gauge =
-                (f.gauge + f.speed_stat as f64 * rate_mult / self.gauge_divisor).min(1.0);
+                (f.gauge + f.speed_stat as f64 * rate_mult * drag[i] / self.gauge_divisor).min(1.0);
         }
 
         self.turn_wind_ups(&mut events);
@@ -2425,6 +2438,7 @@ impl Battle {
                 continue;
             }
             if self.trial_taken(i) {
+                self.sings_along(i);
                 let upkeep = self.start_of_turn(i);
                 if !self.fighters[i].alive {
                     events.push(Event::Resolved(self.upkeep_only(i, upkeep)));
@@ -5572,7 +5586,7 @@ impl Battle {
             return Some(gone);
         }
         // Skittish creatures flee a losing battle instead of attacking.
-        if self.fighters[actor_i].flees && self.fighters[actor_i].fade.is_none() {
+        if self.fighters[actor_i].flees && self.fighters[actor_i].fade.is_none() && !self.fights_in_stages(actor_i) {
             let f = &self.fighters[actor_i];
             let low = (f.hp as f64) < (f.max_hp as f64) * self.creature_flee_hp_fraction;
             if low && f.max_hp > 0 {
@@ -5736,6 +5750,8 @@ impl Battle {
             return turn;
         }
         self.call_another(actor_i);
+        self.picks_one_up(actor_i);
+        self.grows_hotter(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }
