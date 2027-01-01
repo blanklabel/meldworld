@@ -274,7 +274,7 @@ struct RawFloor {
     #[serde(default)]
     survive: Option<u32>,
     #[serde(default)]
-    clear: bool,
+    hunt_elites: bool,
     #[serde(default)]
     meet: Option<crate::model::Meeting>,
     #[serde(default)]
@@ -596,7 +596,7 @@ pub fn parse_str(src: &str) -> Result<DungeonDef, DungeonError> {
                 time_limit: f.time_limit,
                 reach_level: f.reach_level,
                 survive: f.survive,
-                clear: f.clear,
+                hunt_elites: f.hunt_elites,
             },
             rail: tracks(fidx, &f.rail)?,
         });

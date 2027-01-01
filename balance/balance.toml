@@ -1620,10 +1620,10 @@ barrier_plates = 2              # Bulwark Tonic: plates granted, before the dose
 regen_amount = 2                # Mending Draught: Regen per drip [TUNABLE]
 evasion_pct = 20                # Ghostdust: Evasion percentage points [TUNABLE]
 adrenaline_amount = 6           # Fury Philtre: Adrenaline banked [TUNABLE]
-revive_hp_fraction = 0.35       # Waking Salt: a revived hero stands at this much HP [TUNABLE]
+revive_hp_fraction = 0.35       # Soul Urn: a revived hero stands at this much HP [TUNABLE]
 insight_mote_xp = 250           # Insight Mote: XP granted to the drinker [TUNABLE]
 world_xp_item_chance = 0.05     # P(a felled creature drops an Insight Mote) [TUNABLE]
-world_revive_item_chance = 0.04 # P(a felled creature drops a Waking Salt) [TUNABLE]
+world_revive_item_chance = 0.04 # P(a felled creature drops a Soul Urn) [TUNABLE]
 # Apothecary shelf prices, in chits. Deliberately cheap: the point of the shop is
 # that a player who died with nothing can still walk back out equipped.
 price_bloom_salve = 25

@@ -164,6 +164,7 @@ fn main() {
                 | ServerMsg::OnboardingStatus { .. }
                 | ServerMsg::Worn(_)
                 | ServerMsg::Tactics(_)
+                | ServerMsg::Supplies(_)
                 | ServerMsg::LevelUp { .. }
                 | ServerMsg::Unlocked { .. }
                 | ServerMsg::WorldPath { .. }

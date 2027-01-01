@@ -1513,7 +1513,7 @@ struct AllyBoon {
     /// Fraction of max HP a FALLEN ally is raised at, or 0.0 for a row that cannot raise.
     /// A revive at a reachable rung matters: before this the only one in the game was the
     /// Resonant's level-255 capstone, so a party that lost a hero at level 20 had nothing but
-    /// a rare Waking Salt drop.
+    /// a rare Soul Urn drop.
     revive: f64,
     /// The affliction family this row also lifts, if any. Afflictions no longer expire, so
     /// each mender row answers ONE kind of condition — Sanctuary calms a mind, it does not
@@ -12695,7 +12695,7 @@ mod tests {
         let _ = battle.resolve_item(actor, Some("bloom_salve"), Some("down"), None);
         assert!(!battle.fighters[down].alive, "a salve raised the dead");
 
-        // A Waking Salt does, at a fraction of max HP rather than a full heal.
+        // A Soul Urn does, at a fraction of max HP rather than a full heal.
         let fx = battle.resolve_item(actor, Some("waking_salt"), Some("down"), None);
         assert!(battle.fighters[down].alive, "the salt did not revive");
         let want = ((100.0 * b.consumable.revive_hp_fraction).round() as i32).max(1);

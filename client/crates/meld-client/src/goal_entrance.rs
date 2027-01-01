@@ -53,7 +53,7 @@ pub(crate) fn kind_of(g: &FloorGoal) -> Option<Kind> {
         Some(Gate)
     } else if g.boss_beaten.is_some() {
         Some(Claws)
-    } else if g.packs_left.is_some() {
+    } else if g.elites_left.is_some() {
         Some(Blades)
     } else {
         g.reach_level.map(|_| Light)
@@ -65,7 +65,7 @@ fn words(kind: Kind, g: &FloorGoal) -> String {
         Clock => "ESCAPE BEFORE IT FALLS".into(),
         Gate => "HOLD OUT".into(),
         Claws => "BEAT THE BOSS".into(),
-        Blades => "CLEAR THE FLOOR".into(),
+        Blades => "HUNT THE ELITES".into(),
         Light => format!("REACH LEVEL {}", g.reach_level.unwrap_or_default()),
     }
 }
@@ -426,7 +426,7 @@ mod tests {
             FloorGoal { time_limit_ms: Some(1), ..default() },
             FloorGoal { survive_ms: Some(1), ..default() },
             FloorGoal { boss_beaten: Some(false), ..default() },
-            FloorGoal { packs_left: Some(3), ..default() },
+            FloorGoal { elites_left: Some(3), ..default() },
             FloorGoal { reach_level: Some(6), ..default() },
         ];
         assert_eq!(asks.each_ref().map(|g| kind_of(g).unwrap()), ALL);

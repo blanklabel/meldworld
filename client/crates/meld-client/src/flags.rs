@@ -198,8 +198,8 @@ pub(crate) fn party_flag() -> Option<String> {
 /// without a server or walking there. `MELD_BATTLE`.
 ///
 /// `MELD_BATTLE=coop` adds joined ally parties (the surround layout), `=coop2` and
-/// `=coop3` fewer of them; `=surrounded`, `=surrounded3` and `=surrounded4` that many packs, from two; `=skills` opens
-/// the Skill page, which is the only one that draws a tooltip — an ability's prose and
+/// `=coop3` fewer of them; `=surrounded`, `=surrounded3` and `=surrounded4` that many packs, from two; `=skills` and
+/// `=items` open the pages that draw a tooltip — an ability's or an item's prose and
 /// its magnitudes are otherwise unreachable in a screenshot without driving a fight.
 /// `=ailing` puts every condition on somebody; `=elite` makes the boar an elite,
 /// and `=elite:Swift+dune_wyrm,+sporeling` makes up to three foes these ones.
@@ -279,7 +279,7 @@ pub(crate) fn goal_flag() -> Option<meld_proto::realtime::world::FloorGoal> {
         }
         "gate" => (g.survive_ms, g.remaining_ms) = (Some(240_000), Some(left)),
         "claws" => g.boss_beaten = Some(false),
-        "blades" => g.packs_left = Some(9),
+        "blades" => (g.elites_left, g.elite_way) = (Some(2), Some("north-east".into())),
         _ => (g.reach_level, g.short) = (Some(6), vec![("Ada".to_string(), 2)]),
     }
     Some(g)

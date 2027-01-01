@@ -7,6 +7,7 @@
 //! the next slices; the run/battle spine they hang off is here.
 
 pub mod ability_effects;
+pub mod item_effects;
 
 use std::collections::HashMap;
 

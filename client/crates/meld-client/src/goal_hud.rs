@@ -34,7 +34,7 @@ pub(crate) struct PartyStripRoot;
 /// What the goal line is chosen from.
 pub(crate) struct GoalFacts<'a> {
     pub heroes: &'a [HeroLine],
-    /// Waking Salts the party is carrying.
+    /// Soul Urns the party is carrying.
     pub salts: i32,
     /// This dive's loot.
     pub found: &'a [GearLine],
@@ -79,10 +79,12 @@ pub(crate) fn floor_goal_lines(g: &FloorGoal) -> Vec<String> {
             lines.push(format!("Get a hero to level {level} ({})", short.join(", ")));
         }
     }
-    match g.packs_left {
-        Some(0) => lines.push("Floor cleared".to_string()),
-        Some(1) => lines.push("Clear the floor (1 pack left)".to_string()),
-        Some(n) => lines.push(format!("Clear the floor ({n} packs left)")),
+    match g.elites_left {
+        Some(0) => lines.push("Elites beaten".to_string()),
+        Some(n) => {
+            lines.push(format!("Hunt the elites ({n} left)"));
+            lines.extend(g.elite_way.as_ref().map(|way| format!("Nearest: {way}")));
+        }
         None => {}
     }
     match (g.survive_ms, g.time_limit_ms) {
@@ -104,7 +106,7 @@ pub(crate) fn floor_goal_lines(g: &FloorGoal) -> Vec<String> {
 pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
     if f.salts > 0 {
         if let Some(h) = f.heroes.iter().find(|h| h.hp <= 0) {
-            return Some(format!("Get {} back up with a Waking Salt", h.name));
+            return Some(format!("Get {} back up with a Soul Urn", h.name));
         }
     }
     if let Some((item, hero)) = unworn_upgrade(f.heroes, f.found, f.vault) {
@@ -815,7 +817,7 @@ mod tests {
         let party = [hero("Mara", "hunter", 3, 0, 40), hero("Corin", "hunter", 2, 0, 0)];
         assert!(goal_line(&facts(&party)).unwrap().starts_with("Push"));
         let salted = GoalFacts { salts: 1, ..facts(&party) };
-        assert_eq!(goal_line(&salted).unwrap(), "Get Corin back up with a Waking Salt");
+        assert_eq!(goal_line(&salted).unwrap(), "Get Corin back up with a Soul Urn");
     }
 
     #[test]
@@ -927,10 +929,10 @@ mod tests {
         let held = FloorGoal { way_on_open: true, remaining_ms: Some(0), ..hold };
         assert_eq!(floor_goal_lines(&held), ["Held", "The way on is open"]);
         assert_eq!(GoalClock { said: Some(held), at: 0.0 }.reads(1.0), None, "a floor that was held has no clock");
-        let clear = FloorGoal { floor: 1, packs_left: Some(12), ..Default::default() };
-        assert_eq!(floor_goal_lines(&clear), ["Clear the floor (12 packs left)"]);
-        let cleared = FloorGoal { packs_left: Some(0), way_on_open: true, ..clear };
-        assert_eq!(floor_goal_lines(&cleared), ["Floor cleared", "The way on is open"]);
+        let hunt = FloorGoal { floor: 1, elites_left: Some(2), elite_way: Some("north-east".into()), ..Default::default() };
+        assert_eq!(floor_goal_lines(&hunt), ["Hunt the elites (2 left)", "Nearest: north-east"]);
+        let hunted = FloorGoal { elites_left: Some(0), elite_way: None, way_on_open: true, ..hunt };
+        assert_eq!(floor_goal_lines(&hunted), ["Elites beaten", "The way on is open"]);
         let shop = FloorGoal { floor: 4, shop: true, way_on_open: true, ..Default::default() };
         assert_eq!(floor_goal_lines(&shop)[0], "Rest and trade at the inn");
         assert!(floor_goal_lines(&Default::default()).is_empty(), "a floor with no goal says nothing");
