@@ -1214,7 +1214,7 @@ impl Battle {
             }
         };
         let void = !self.fighters[boss].alive
-            || (self.at_its_least(boss) && row.watch != Watch::Undying)
+            || (self.at_its_least(boss) && row.watch != Watch::Undying && !t.stages.asks_to_the_end())
             || self.is_dark_for(row)
             || self.a_hand_is_lost(o)
             || self.nobody_was_asked(o)

@@ -169,3 +169,29 @@ fn he_has_not_fallen_the_first_time_and_has_the_second() {
     battle.apply_damage(boss, 1_000_000);
     assert!(battle.fighters[boss].fade.is_some() || !battle.fighters[boss].alive);
 }
+
+#[test]
+fn he_cannot_be_hurried_past_his_last_two_stages() {
+    let mut battle = him(4);
+    battle.trial.as_mut().unwrap().open = None;
+    let mut battle = brought_to(battle, 0.15, "6");
+    let boss = at(&battle, "boss");
+    for (stage, watch) in [("6", Watch::Replays), ("7", Watch::Echo)] {
+        wait(&mut battle, |b| token(b, "boss", trials::STAGE_TOKEN).as_deref() == Some(stage));
+        battle.tick();
+        battle.apply_damage(boss, 1_000_000);
+        assert_eq!(hp(&battle, "boss"), 1, "stage {stage}");
+        let _ = wait(&mut battle, |b| {
+            assert!(b.fighters[at(b, "boss")].alive, "stage {stage}");
+            b.open_trial().is_some()
+        });
+        assert_eq!(battle.opened().unwrap().row.watch, watch);
+        assert_eq!(token(&battle, "boss", trials::STAGE_TOKEN).as_deref(), Some(stage));
+        if stage == "6" {
+            let _ = wait(&mut battle, |b| b.open_trial().is_none());
+        }
+    }
+    battle.tick();
+    battle.apply_damage(boss, 1_000_000);
+    assert!(battle.fighters[boss].fade.is_some() || !battle.fighters[boss].alive);
+}

@@ -60,6 +60,16 @@ impl Stages {
         self.gets_up_again() && self.is_last()
     }
 
+    /// A hard-hitting party takes a whole stage's health while he is still changing.
+    fn has_yet_to_ask(&self) -> bool {
+        self.moves == 0 && self.asks_to_the_end()
+    }
+
+    /// Being on its last point of health does not stop its move.
+    pub(super) fn asks_to_the_end(&self) -> bool {
+        self.is_about_to_fall() || self.has_got_up()
+    }
+
     fn holds(&self) -> Option<f64> {
         if self.all.len() == 3 {
             return self.tune.holds_at.get(self.at).copied();
@@ -207,7 +217,7 @@ impl Battle {
         let Some(t) = self.trial.as_ref() else { return };
         let last = t.stages.at + 1 >= t.stages.all.len();
         let share = t.stages.holds().filter(|_| !last).unwrap_or(0.0);
-        let least = i32::from(last && self.will_not_stay_down() || t.stages.is_about_to_fall());
+        let least = i32::from(last && self.will_not_stay_down() || t.stages.is_about_to_fall() || t.stages.has_yet_to_ask());
         let boss = t.boss;
         let f = &mut self.fighters[boss];
         f.holds_at = ((f64::from(f.max_hp) * share).ceil() as i32).max(least);
@@ -241,7 +251,7 @@ impl Battle {
         // A hard-hitting party would otherwise never see a stage's later moves.
         let owes = s.moves < trials::trials_of(&f.boss_kind).filter(|m| m.opens == trials::Opens::Stage(s.at as u8 + 1)).count();
         let goes_on = s.is_about_to_fall() || s.moves < s.tune.ends_after_moves && (owes || !worn_down);
-        if goes_on && !self.at_its_least(boss) {
+        if goes_on && !self.at_its_least(boss) || s.has_yet_to_ask() {
             if let Some(t) = self.trial.as_mut().filter(|_| worn_down) {
                 t.next_at = t.next_at.min(now + t.tune.again_ticks);
             }
