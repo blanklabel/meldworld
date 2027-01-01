@@ -151,6 +151,7 @@ impl TrialFeed {
             })
             .collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
+        now.drunk = status_num(&c.statuses, meld_proto::trials::BOWL_TOKEN) as u32;
         let climbs = open_on(&c.statuses) == Some(Watch::Inhale);
         let ring = ring_on(&c.statuses);
         if climbs {

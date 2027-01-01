@@ -45,6 +45,10 @@ const KIND_HAUNT:  f32 = 24.0;
 const KIND_BURROW: f32 = 25.0;
 const KIND_EYES:   f32 = 30.0;
 const KIND_PREY:   f32 = 31.0;
+const KIND_KNEEL:  f32 = 26.0;
+const KIND_BOWL:   f32 = 27.0;
+const KIND_POLE:   f32 = 28.0;
+const KIND_SPIKE:  f32 = 29.0;
 const KIND_REACH:  f32 = 32.0;
 const KIND_DUET:   f32 = 33.0;
 const KIND_VERSE:  f32 = 34.0;
@@ -78,6 +82,7 @@ const PART_LINK:   f32 = 22.0;
 const PART_FEATHER: f32 = 23.0;
 const PART_SOIL:   f32 = 24.0;
 const PART_EYE:    f32 = 30.0;
+const PART_BOWL:   f32 = 25.0;
 
 // Over 1.0, or the tonemapper files the letters down to grey.
 const SHOUT: f32 = 1.9;
@@ -346,6 +351,36 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(s.rgb, vec3<f32>(2.5, 1.65, 0.62) * (0.9 + 0.2 * grain), v);
         s.rgb = mix(s.rgb, vec3<f32>(0.035, 0.022, 0.06), w);
         s.rim = mix(vec3<f32>(0.10, 0.05, 0.03), vec3<f32>(0.09, 0.06, 0.16), w);
+    } else if (kind == KIND_KNEEL) {
+        // Candlelight from below, and gilt where it prays hardest.
+        let low = smoothstep(0.30, 0.85, in.at.y + (grain - 0.5) * 0.25);
+        s.rgb = mix(vec3<f32>(0.80, 0.70, 0.58), vec3<f32>(1.9, 1.25, 0.55), low * (0.5 + 0.5 * v)) * (0.86 + grain * 0.24) * (1.0 + slope * 0.5);
+        s.rgb = mix(s.rgb, vec3<f32>(2.5, 1.8, 0.7), v * v * 0.6);
+        s.rgb = mix(s.rgb, vec3<f32>(1.10, 1.02, 0.92), w * 0.8);
+        s.rim = vec3<f32>(0.10, 0.05, 0.02);
+    } else if (kind == KIND_BOWL) {
+        // Wine, wet at the shoulder and running off the feet.
+        let wet = smoothstep(0.26, 0.38, in.at.y) * (1.0 - smoothstep(0.38, 0.50, in.at.y));
+        let runs = smoothstep(0.30, 0.95, in.at.y + 0.30 * noise(vec2<f32>(p.x * 7.0 + in.tag.w * 9.0, words.a.y * 0.9)));
+        s.rgb = mix(vec3<f32>(1.35, 0.86, 0.74), vec3<f32>(1.5, 0.10, 0.16), runs * (0.55 + 0.45 * v)) * (1.0 + slope * 0.5) + vec3<f32>(0.7, 0.45, 0.45) * wet;
+        s.rgb = mix(s.rgb, vec3<f32>(1.10, 1.0, 0.94), w);
+        s.rim = vec3<f32>(0.12, 0.01, 0.03);
+    } else if (kind == KIND_POLE) {
+        // Painted steel, blue for one pole and red for the other, chipped along the edges.
+        let paint = mix(vec3<f32>(1.25, 0.20, 0.16), vec3<f32>(0.20, 0.48, 1.35), w);
+        let glow = mix(vec3<f32>(2.7, 1.0, 0.75), vec3<f32>(0.95, 1.7, 2.9), w);
+        let chip = smoothstep(0.62, 0.70, grain + (1.0 - smoothstep(0.0, 0.07, d)) * 0.25);
+        let steel = vec3<f32>(0.80, 0.84, 0.92) * (0.70 + grain * 0.45);
+        s.rgb = mix(paint * (0.86 + grain * 0.25), steel, chip) * (1.0 + slope * 0.7);
+        s.rgb = mix(s.rgb, glow, v * smoothstep(0.03, 0.14, d) * 0.75);
+        s.rim = mix(vec3<f32>(0.15, 0.02, 0.02), vec3<f32>(0.02, 0.05, 0.17), w);
+    } else if (kind == KIND_SPIKE) {
+        // Iron straight out of the fire: hot at the top, black at the foot.
+        let hot = 1.0 - smoothstep(0.18, 0.80, in.at.y + (grain - 0.5) * 0.35);
+        let iron = vec3<f32>(0.62, 0.62, 0.70) * (0.62 + grain * 0.50) * (1.0 + slope * 0.7);
+        s.rgb = mix(iron, mix(vec3<f32>(1.9, 0.42, 0.10), vec3<f32>(3.0, 2.1, 0.85), hot * hot), hot * v);
+        s.rgb = mix(s.rgb, iron * 0.7, w);
+        s.rim = mix(vec3<f32>(0.16, 0.05, 0.02), vec3<f32>(0.03, 0.03, 0.05), w);
     } else if (kind == KIND_CRAWL || kind == KIND_GATHER) {
         let wet = smoothstep(0.30, 0.42, in.at.y) * (1.0 - smoothstep(0.42, 0.56, in.at.y));
         s.rgb = vec3<f32>(0.98, 1.02, 0.96) * (0.94 + 0.10 * grain) + vec3<f32>(0.55) * wet;
@@ -675,6 +710,31 @@ fn fragment(in: Out) -> @location(0) vec4<f32> {
         let hot = 1.0 - smoothstep(0.0, 0.75, length(q));
         let rgb = mix(in.color.rgb * (0.65 + 0.75 * hot), vec3<f32>(0.01, 0.005, 0.015), slit);
         return solid(rgb, smoothstep(0.0, 0.09, e) * alpha);
+    }
+    if (part == PART_BOWL) {
+        // tag: y = how full, z = how it is stirred.
+        let q = in.at * 2.0 - vec2<f32>(1.0);
+        let w_ = max(line.x, line.y) * 2.0;
+        let mouth = vec2<f32>(q.x / 0.92, (q.y + 0.60) / 0.30);
+        let lip = length(mouth);
+        // The side is half an ellipse hung from the lip.
+        let side = length(vec2<f32>(q.x / 0.92, max(q.y + 0.60, 0.0) / 1.25));
+        let foot = step(abs(q.x), 0.34 + 0.10 * smoothstep(0.62, 0.90, q.y)) * step(0.55, q.y) * step(q.y, 0.92);
+        let body_ = max(1.0 - smoothstep(1.0 - w_, 1.0 + w_, side) , foot) * step(-0.60, q.y);
+        let inside = 1.0 - smoothstep(0.90 - w_, 0.90 + w_, lip);
+        let rim = (1.0 - smoothstep(1.0, 1.0 + w_ * 2.0, lip)) * (1.0 - inside);
+        let beaten = noise(q * vec2<f32>(9.0, 7.0)) * 0.5 + noise(q * 23.0) * 0.25;
+        let shine = exp(-pow((q.x + 0.38) / 0.16, 2.0)) * 0.9 + exp(-pow((q.x - 0.55) / 0.10, 2.0)) * 0.25;
+        var metal = vec3<f32>(0.34, 0.25, 0.15) * (0.55 + beaten) + vec3<f32>(1.0, 0.72, 0.36) * shine * (0.5 + 0.5 * beaten);
+        metal *= mix(1.0, 0.45, smoothstep(0.2, 1.0, side));
+        let wave = 0.03 * sin(q.x * 14.0 + words.a.y * 6.0) * (0.3 + in.tag.z);
+        let deep = mix(0.42, -0.02, in.tag.y);
+        let pool = 1.0 - smoothstep(0.84 - deep * 0.6 - w_, 0.84 - deep * 0.6 + w_, length(vec2<f32>(q.x / 0.92, (q.y + 0.60 - deep * 0.45 + wave) / 0.30)));
+        let sheen = pow(1.0 - abs(noise(q * vec2<f32>(5.0, 16.0) + words.a.y * 0.5) * 2.0 - 1.0), 6.0);
+        var rgb = mix(metal, vec3<f32>(0.10, 0.07, 0.06) * (0.6 + beaten), inside);
+        rgb = mix(rgb, in.color.rgb * (0.45 + 0.35 * in.tag.y) + vec3<f32>(1.1, 0.5, 0.45) * sheen * 0.5, pool * inside);
+        rgb = mix(rgb, vec3<f32>(1.25, 0.90, 0.48) * (0.6 + 0.6 * beaten), rim);
+        return solid(rgb, max(body_, max(inside, rim)) * alpha);
     }
     if (part == PART_HELD) {
         let art = textureSampleLevel(body, body_sampler, in.at, 0.0);

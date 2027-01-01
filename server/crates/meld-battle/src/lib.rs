@@ -22,6 +22,12 @@ use meld_proto::Id;
 
 mod again;
 mod burial;
+mod congregation;
+mod magnet;
+#[cfg(test)]
+mod magnet_tests;
+#[cfg(test)]
+mod congregation_tests;
 #[cfg(test)]
 mod burial_tests;
 mod fade;

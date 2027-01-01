@@ -47,8 +47,12 @@ impl Battle {
 
     /// A headstone only gives way to a blow meant for it. A Psyker's Foci have a rule of their own.
     pub(super) fn grazes_a_headstone(&self, i: usize) -> bool {
+        self.is_headstone(i) && !self.meant_for(i)
+    }
+
+    pub(super) fn meant_for(&self, i: usize) -> bool {
         let sends = self.active_actor.is_some_and(|a| self.fighters[a].focus_max > 0);
-        self.is_headstone(i) && !sends && self.trial.as_ref().is_some_and(|t| t.stages.graves.aimed != Some(i))
+        sends || self.trial.as_ref().is_none_or(|t| t.stages.graves.aimed == Some(i))
     }
 
     pub(super) fn dead_power(&self, boss: usize) -> f64 {
