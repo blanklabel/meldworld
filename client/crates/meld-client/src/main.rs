@@ -2022,17 +2022,9 @@ impl PartyRoster {
         (hero.max_hp > 0).then(|| ((f64::from(hero.max_hp) * share).round() as i32).clamp(1, hero.max_hp))
     }
 
-    /// What `kind` does, and what that comes to for each hero while there is a party to ask of.
-    fn supply_lines(&self, kind: &str) -> Vec<String> {
-        let Some(s) = self.supply(kind) else {
-            return Vec::new();
-        };
-        let each: Vec<String> = self
-            .heroes
-            .iter()
-            .filter_map(|h| Some(format!("{} {} HP", h.name, self.supply_hp(kind, h)?)))
-            .collect();
-        std::iter::once(s.effect.clone()).chain((!each.is_empty()).then(|| each.join(", "))).collect()
+    /// What the item `kind` really does, in one line; nothing for anything else.
+    fn supply_effect(&self, kind: &str) -> &str {
+        self.supply(kind).map_or("", |s| &s.effect)
     }
 
     /// `key`'s Adrenaline cost, if it has one (Hunter skills only).
@@ -4343,23 +4335,20 @@ mod potion_menu_tests {
     }
 
     #[test]
-    fn an_item_says_what_it_gives_each_hero() {
+    fn a_heal_is_worked_out_for_the_hero_who_would_drink_it() {
         use meld_proto::realtime::supplies::Supply;
-        let hero = |name: &str, max_hp| meld_client::net::HeroLine { max_hp, ..menu::hero_in_town(name.into(), "hunter".into(), false) };
-        let mut roster = PartyRoster {
-            heroes: vec![hero("Ana", 60), hero("Bo", 34)],
+        let hero = |max_hp| meld_client::net::HeroLine { max_hp, ..menu::hero_in_town("Ana".into(), "hunter".into(), false) };
+        let roster = PartyRoster {
             supplies: vec![
                 Supply { key: "bloom_salve".into(), effect: "Heals 40% of max HP.".into(), hp_share: Some(0.4) },
                 Supply { key: "ghostdust".into(), effect: "+20% chance to dodge.".into(), hp_share: None },
             ],
             ..Default::default()
         };
-        assert_eq!(roster.supply_lines("bloom_salve"), ["Heals 40% of max HP.", "Ana 24 HP, Bo 14 HP"]);
-        assert_eq!(roster.supply_lines("ghostdust"), ["+20% chance to dodge."]);
-        // In town nobody has a level or any health to work it out from.
-        roster.heroes = vec![hero("Ana", 0)];
-        assert_eq!(roster.supply_lines("bloom_salve").len(), 1);
-        assert!(roster.supply_lines("bog_myrrh").is_empty());
+        assert_eq!(roster.supply_hp("bloom_salve", &hero(60)), Some(24));
+        assert_eq!(roster.supply_hp("bloom_salve", &hero(0)), None, "in town nobody has any health yet");
+        assert_eq!(roster.supply_hp("ghostdust", &hero(60)), None);
+        assert_eq!((roster.supply_effect("ghostdust"), roster.supply_effect("bog_myrrh")), ("+20% chance to dodge.", ""));
     }
 
     #[test]

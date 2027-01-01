@@ -63,7 +63,7 @@ number and one short sentence: the picture says what it is.
 
 **AN ITEM'S REAL EFFECT COMES FROM THE SERVER** (`UX-50`, `meld_run::item_effects`). Its `description`
 is flavor and must not be the only thing a player is shown: a counter row made with
-`CounterRow::item` gets the numbers by itself, and anything else asks `PartyRoster::supply_lines`. A new
+`CounterRow::item` gets the numbers by itself, and anything else asks `PartyRoster::supply_effect`. A new
 `ConsumableEffect` needs a line there, and `items_are_what_they_say` uses every item in a real fight to
 check it. The Soul Urn's key is still `waking_salt`, because saved accounts hold it.
 `MELD_BATTLE=items` shows the item page of a fight.
