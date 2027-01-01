@@ -182,6 +182,7 @@ impl Battle {
         f.channel = None;
         let hp = f.hp;
         self.reset_gauge(boss);
+        self.never_reached();
         if let Some(t) = self.trial.as_mut() {
             t.stages.storm = storm::Storm { most: hp, ..Default::default() };
             (t.stages.at, t.stages.moves, t.stages.turning_until) = (t.stages.at + 1, 0, until);
