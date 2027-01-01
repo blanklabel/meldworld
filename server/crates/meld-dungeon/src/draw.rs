@@ -47,7 +47,7 @@ fn shuffle<T>(v: &mut [T], rng: &mut u64) {
 /// belong to the depth, and so do how hard its packs hit and the XP it pays: a floor with
 /// fewer monsters pays more for each. How many traps stand belongs to the depth too (DG-47),
 /// shared over the floor's levels by where there is room. Everything else comes with the floor. A boss floor keeps
-/// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, a clear, or
+/// `beat_boss`; every other floor draws an escape clock, a level gate, a hold, an elite hunt, or
 /// no goal at all (DG-36), and stands its boss's arena round it (FS-4). A shop
 /// floor is no depth: `rules.shop_floors` copies of it stand in gaps between floors, spread
 /// out because they hold the ways home, and one authored last stays under everything. A
@@ -169,7 +169,7 @@ pub fn draw(def: &DungeonDef, seed: u64, rules: &DrawRules) -> DungeonDef {
         out.grids[at].goals = match (roll, level) {
             (1, Some(level)) => FloorGoals { reach_level: Some(level), ..Default::default() },
             (2, _) if packs > 0 => FloorGoals { survive: Some(hold_secs(packs, rules)), ..Default::default() },
-            (3, _) if packs > 0 => FloorGoals { clear: true, ..Default::default() },
+            (3, _) if packs > 0 => FloorGoals { hunt_elites: true, ..Default::default() },
             (4, _) => FloorGoals::default(),
             _ => FloorGoals { time_limit: escape_limit(&out, at, rules), ..Default::default() },
         };

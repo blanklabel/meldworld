@@ -909,8 +909,9 @@ pub(crate) fn apply(s: &mut State, v: &Value) -> bool {
             if let Some(l) = p["reach_level"].as_u64() {
                 goal.push(format!("reach level {l} (one hero)"));
             }
-            if let Some(n) = p["packs_left"].as_u64() {
-                goal.push(format!("clear the floor: {n} packs left"));
+            if let Some(n) = p["elites_left"].as_u64() {
+                let way = p["elite_way"].as_str().map(|w| format!(", nearest {w}")).unwrap_or_default();
+                goal.push(format!("hunt the elites: {n} left{way}"));
             }
             if p["shop"].as_bool() == Some(true) {
                 goal.push("a SHOP floor: interact shop at a dvendor-* (innkeeper, apothecary, shopkeeper, smith, bounties, trader) to see what they have, then buy by item_kind".to_string());

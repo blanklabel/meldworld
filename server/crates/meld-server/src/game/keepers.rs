@@ -466,6 +466,8 @@ impl WorldActor {
             .into_iter()
             .filter_map(|what| {
                 let (want, a_level) = match what {
+                    // The floor asks for them already.
+                    Task::Elites if def.floor_goals(last).hunt_elites => return None,
                     Task::Elites => (elites.min(k.job_most_elites), k.job_elites_chits_per_level),
                     Task::Packs => {
                         let share = (packs().count() as f64 * k.job_packs_share).ceil() as u32;
@@ -772,6 +774,10 @@ mod tests {
 
     /// Everybody on one shop floor, with a floor of three packs under it.
     fn at(keeper: Keeper) -> (WorldActor, u64) {
+        over_a_floor_that_asks(keeper, "")
+    }
+
+    fn over_a_floor_that_asks(keeper: Keeper, goal: &str) -> (WorldActor, u64) {
         let (mut w, key) = descend();
         let src = r#"
 name = "shoptest"
@@ -806,15 +812,17 @@ grid = """
 """
 [[floor]]
 levels = [11, 20]
+GOAL
 grid = """
 ##############
 #K..w..w..w.<#
 ##############
 """
-"#;
+"#
+        .replace("GOAL", goal);
         let def: &'static meld_dungeon_content::DungeonDef =
-            Box::leak(Box::new(meld_dungeon_content::parse_and_validate(src).expect("valid")));
-        let mut d = DungeonInstance::new(key, def, 0, 0);
+            Box::leak(Box::new(meld_dungeon_content::parse_and_validate(&src).expect("valid")));
+        let mut d = DungeonInstance::new(key, def, 0, 0).with_elites(20);
         d.enter("p1");
         let p = def.placements.iter().find(|p| p.id == keeper.wire()).expect("on the floor");
         d.set_pos("p1", 1, meld_dungeon_run::cell_center(p.x, p.y));
@@ -1036,6 +1044,16 @@ grid = """
         let offer = ask(&mut w, Keeper::Bounties, None, 1).unwrap().rows;
         let packs = offer.iter().find(|r| r.item_kind == "job:packs").expect("on offer");
         assert_eq!(packs.name, "Beat 2 packs");
+    }
+
+    #[test]
+    fn nobody_is_paid_twice_for_the_elites_a_floor_asks_for() {
+        for (goal, offered) in [("", true), ("hunt_elites = true", false)] {
+            let (mut w, _) = over_a_floor_that_asks(Keeper::Bounties, goal);
+            let offer = ask(&mut w, Keeper::Bounties, None, 1).unwrap().rows;
+            assert_eq!(offer.iter().any(|r| r.item_kind == "job:elites"), offered, "{goal}");
+            assert!(offer.iter().any(|r| r.item_kind == "job:packs"), "{goal}");
+        }
     }
 
     #[test]

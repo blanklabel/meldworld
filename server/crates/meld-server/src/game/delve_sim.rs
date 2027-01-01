@@ -993,7 +993,7 @@ impl<'a> Sim<'a> {
                 _ if g.time_limit.is_some() => "escape",
                 _ if g.survive.is_some() => "hold",
                 _ if g.reach_level.is_some() => "level",
-                _ if g.clear => "clear",
+                _ if g.hunt_elites => "hunt",
                 _ if g.beat_boss => "boss",
                 _ => "none",
             };
@@ -1054,22 +1054,20 @@ impl<'a> Sim<'a> {
         let top = grid.levels.map_or(1, |[_, hi]| hi as i32);
         let patient = self.w.tick_count - self.floor_since < self.player.patience * 60_000 / self.tick_ms;
         let escape = goals.time_limit.is_some();
-        let owed = goals.reach_level.is_some_and(|l| lead < l as i32) || (goals.clear && here_packs(def, floor).any(|id| !d.is_active(id)));
+        let hunting = goals.hunt_elites && here_packs(def, floor).any(|id| d.has_elite(id) && !d.is_active(id));
+        let owed = goals.reach_level.is_some_and(|l| lead < l as i32) || hunting;
         let packs: Vec<(&str, CellAt)> = here_packs(def, floor)
             .filter(|id| !d.is_active(id))
             .filter_map(|id| d.pack(id).map(|b| (id, (b.pos.x as usize, b.pos.y as usize))))
             .filter(|(_, (x, y))| seen(*x, *y))
             .collect();
-        let fight = !grid.shop
-            && !escape
-            && !self.leaving
-            && (owed
-                || (patient
-                    && match self.player.route {
-                        Route::Rush => false,
-                        Route::Level => lead < top - self.player.margin,
-                        Route::Clear => packs.iter().any(|(id, _)| !self.beaten.contains(*id)),
-                    }));
+        let eager = patient
+            && match self.player.route {
+                Route::Rush => false,
+                Route::Level => lead < top - self.player.margin,
+                Route::Clear => packs.iter().any(|(id, _)| !self.beaten.contains(*id)),
+            };
+        let fight = !grid.shop && !escape && !self.leaving && (owed || eager);
         let bosses: Vec<CellAt> = here(|k| matches!(k, ObjectKind::Boss { .. }))
             .filter(|p| !d.is_active(&p.id))
             .map(|p| (p.x, p.y))
@@ -1097,7 +1095,8 @@ impl<'a> Sim<'a> {
             out.push((Aim::Chest, near));
         }
         if fight {
-            out.push((Aim::Pack, packs.iter().map(|(_, c)| *c).collect()));
+            let only_elites = hunting && !eager;
+            out.push((Aim::Pack, packs.iter().filter(|(id, _)| !only_elites || d.has_elite(id)).map(|(_, c)| *c).collect()));
         }
         if !self.leaving {
             out.extend(self.next_twin().map(|c| (Aim::Twin, vec![c])));

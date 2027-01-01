@@ -191,11 +191,11 @@ fn goals(d: &DungeonDef, errs: &mut Vec<DungeonError>) {
         if goals.survive.is_some() && goals.time_limit.is_some() {
             errs.push(bad("survive and time_limit would share one clock"));
         }
-        if goals.clear && !packs() {
-            errs.push(bad("clear, but the floor has no packs to beat"));
+        if goals.hunt_elites && !packs() {
+            errs.push(bad("hunt_elites, but the floor has no packs for an elite to lead"));
         }
-        if goals.clear && goals.survive.is_some() {
-            errs.push(bad("clear and survive: a hold stands beaten packs back up"));
+        if goals.hunt_elites && goals.survive.is_some() {
+            errs.push(bad("hunt_elites and survive: a hold stands beaten packs back up"));
         }
         match goals.reach_level {
             Some(l) if l == 0 || l > MAX_LEVEL => {

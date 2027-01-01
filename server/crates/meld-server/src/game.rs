@@ -4711,7 +4711,8 @@ impl WorldActor {
             boss_beaten: goals.beat_boss.then(|| d.bosses_beaten(floor)),
             reach_level: goals.reach_level,
             survive_ms: goals.survive.map(|s| u64::from(s) * 1000),
-            packs_left: goals.clear.then(|| d.packs_left(floor) as u32),
+            elites_left: goals.hunt_elites.then(|| d.elites_left(floor) as u32),
+            elite_way: goals.hunt_elites.then(|| d.way_to_elite(pid, floor)).flatten(),
             short,
             time_limit_ms: goals.time_limit.map(|s| u64::from(s) * 1000),
             shaking_ms: goals.time_limit.map(|s| meld_dungeon_run::last_of(s, self.balance.worldgen.delve_shaking_secs, meld_dungeon_run::SHAKING_SHARE)),
@@ -23747,6 +23748,28 @@ mod delve_tests {
         (1..500).find(|s| asks(instantiate_dungeon(&balance, def, 1, *s, 0).def().floor_goals(0))).expect("a seed")
     }
 
+    #[test]
+    fn a_hunt_floor_asks_for_its_elites_and_opens_on_the_last_of_them() {
+        let (mut w, key) = descend();
+        let seed = a_first_floor(|g| g.hunt_elites);
+        let mut d = instantiate_dungeon(&w.balance, meld_dungeon_content::by_name("underfold").unwrap(), key, seed, 0);
+        d.enter("p1");
+        w.dungeons.insert(key, d);
+        let elites: Vec<String> =
+            w.dungeons[&key].def().placements.iter().filter(|p| p.floor == 0).map(|p| p.id.clone()).filter(|id| w.dungeons[&key].has_elite(id)).collect();
+        assert!(elites.len() >= 2, "seed {seed}: {elites:?}");
+        for (down, id) in elites.iter().enumerate() {
+            let told = w.floor_goal_of("p1", 1, 100).expect("a goal");
+            assert_eq!((told.elites_left, told.way_on_open), (Some((elites.len() - down) as u32), false));
+            assert!(told.elite_way.is_some(), "which way the next one is");
+            let d = w.dungeons.get_mut(&key).unwrap();
+            d.activate(id);
+            d.fell(id, 1_000);
+        }
+        let told = w.floor_goal_of("p1", 1, 100).expect("a goal");
+        assert_eq!((told.elites_left, told.elite_way, told.way_on_open), (Some(0), None, true));
+    }
+
     #[ignore = "prints what standing still pays, before and after DG-48"]
     #[test]
     fn idling_table() {
@@ -23818,9 +23841,10 @@ mod delve_tests {
         w.respawn_delve_packs(after);
         assert!(w.dungeons[&key].is_active(&pack), "got up early");
         w.respawn_delve_packs(1_000 + after);
-        // The run's draw makes some first floors a clear (DG-36), where nothing gets up.
-        let clear = w.dungeons[&key].def().floor_goals(0).clear;
-        assert_eq!(w.dungeons[&key].is_active(&pack), clear, "got up on a clear floor, or never got up");
+        // The run's draw makes some first floors a hunt (DG-219), where an elite stays down.
+        let d = &w.dungeons[&key];
+        let hunted = d.def().floor_goals(0).hunt_elites && d.has_elite(&pack);
+        assert_eq!(d.is_active(&pack), hunted, "a hunted elite got up, or a pack never did");
         assert!(w.dungeons[&key].is_active(&boss), "a boss got up");
         // And it can be beaten again.
         w.dungeons.get_mut(&key).unwrap().activate(&pack);
