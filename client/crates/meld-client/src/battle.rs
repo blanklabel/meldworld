@@ -4290,6 +4290,7 @@ pub(crate) fn render_hit_fx(
     cam_moved: Query<(), (With<Camera3d>, Changed<GlobalTransform>)>,
     rows: Res<crate::status_row::StatusRows>,
     words: Res<crate::boss_words::BossWords>,
+    reads: Query<(&ComputedNode, &UiGlobalTransform), With<crate::boss_reads::BossRead>>,
 ) {
     // Rebuild on change, not on frame — see `render_enemy_panel`. `HitFx` changes every
     // frame WHILE a number is in the air (it ages), which is exactly when this must redraw.
@@ -4401,6 +4402,10 @@ pub(crate) fn render_hit_fx(
                 .iter()
                 .filter(|c| !c.is_player && c.hp > 0)
                 .filter_map(|c| rows.rect(&c.id))
+                .chain(reads.iter().map(|(n, tf)| {
+                    let scale = n.inverse_scale_factor();
+                    Rect::from_center_size(tf.translation * scale, n.size() * scale)
+                }))
                 .collect();
             for c in hitfx.callouts.iter().filter(|c| !c.text.is_empty() && !shown(c)) {
                 let alpha = if c.flashing {
