@@ -169,6 +169,7 @@ Shared object shapes referenced by the detail files.
 | S2C | `battle.reinforcements` | A pack leader called; creatures answered from the overworld | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.turn_ready` | Actor's gauge is full; 15 s action window opens | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.gauge_update` | ATB gauge/HP sync (event-driven + 1 Hz keepalive) | [battle.md](realtime-protocol/battle.md) |
+| S2C | `battle.boss_profiles` | What each boss in the fight is weak to and strong against, for a player with a Hunter | [battle.md](realtime-protocol/battle.md) |
 | C2S | `battle.submit_action` | Submit attack / skill / item / defend / flee | [battle.md](realtime-protocol/battle.md) |
 | S2C | `battle.telegraph_started` | A creature shouted a telegraphed ability and is channeling: its name, who it is for (`target_id`, if it picks one) and how long until it lands (`lands_in_ms`) | [combat-atb.md](../behaviors/combat-atb.md#wind-ups-and-cutting-in-dg-67) |
 | S2C | `battle.action_resolved` | Authoritative outcome of one resolved action | [battle.md](realtime-protocol/battle.md) |

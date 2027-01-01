@@ -2135,6 +2135,8 @@ struct BattleSlot {
     dungeon: Option<DungeonBattle>,
     /// Creatures a thief has already had a part off. Each has one to lose.
     picked: HashSet<String>,
+    /// What each player with a Hunter was last told about the bosses here (UX-49).
+    profiles_told: HashMap<String, Vec<wb::BossProfile>>,
 }
 
 /// One party's standing at the moment a fight opened, kept so the tally can say how it
@@ -3361,19 +3363,27 @@ fn party_keys(party_classes: &HashMap<String, Vec<CharacterClass>>, pid: &str) -
 /// `creature_damage_modifiers`, the same profile `meld-run` builds the boss's fighter with, so
 /// the plate and the fight cannot disagree. A list with nothing in it is left out.
 fn profile_marker(kind: &str) -> String {
-    let mut profile = meld_world::abilities::creature_damage_modifiers(kind);
-    profile.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let list = |key: &str, types: Vec<&(meld_proto::DamageType, f64)>| {
-        let names: Vec<String> = types.iter().map(|(t, _)| t.to_wire().to_lowercase()).collect();
+    let read = sort_profile("", meld_world::abilities::creature_damage_modifiers(kind));
+    let list = |key: &str, types: &[DamageType]| {
+        let names: Vec<String> = types.iter().map(|t| t.to_wire().to_lowercase()).collect();
         if names.is_empty() { String::new() } else { format!(":{key}:{}", names.join(",")) }
     };
-    [
-        list("weak", profile.iter().rev().filter(|(_, m)| *m > 1.0).collect()),
-        list("resist", profile.iter().filter(|(_, m)| *m > 0.0 && *m < 1.0).collect()),
-        list("immune", profile.iter().filter(|(_, m)| *m == 0.0).collect()),
-        list("heals", profile.iter().filter(|(_, m)| *m < 0.0).collect()),
-    ]
-    .concat()
+    [list("weak", &read.weak), list("resist", &read.resist), list("immune", &read.immune), list("heals", &read.heals)].concat()
+}
+
+/// How much of each kind of damage a body takes, sorted into what a Hunter is told.
+fn sort_profile(combatant_id: &str, mut takes: Vec<(DamageType, f64)>) -> wb::BossProfile {
+    takes.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let those = |is: fn(f64) -> bool| takes.iter().filter(|(_, m)| is(*m)).map(|(t, _)| *t).collect::<Vec<_>>();
+    let mut weak = those(|m| m > 1.0);
+    weak.reverse();
+    wb::BossProfile {
+        combatant_id: combatant_id.to_string(),
+        weak,
+        resist: those(|m| m > 0.0 && m < 1.0),
+        immune: those(|m| m == 0.0),
+        heals: those(|m| m < 0.0),
+    }
 }
 
 /// How a piece of a puzzle rides the snapshot (DG-80), and whether it is at work. A key that
@@ -7207,6 +7217,7 @@ impl WorldActor {
         let battle_ref = battle;
         let slot = BattleSlot {
             picked: HashSet::new(),
+            profiles_told: HashMap::new(),
             opened: opening_state(&battle_ref, &player_combatants),
             battle: battle_ref,
             battle_id: battle_id.clone(),
@@ -7789,6 +7800,7 @@ impl WorldActor {
         let room_ms = battle_ref.room_ms();
         let slot = BattleSlot {
             picked: HashSet::new(),
+            profiles_told: HashMap::new(),
             opened: opening_state(&battle_ref, &player_combatants),
             battle: battle_ref,
             battle_id: battle_id.clone(),
@@ -11811,6 +11823,7 @@ impl WorldActor {
         if let WatchFeed::Battle(id) = &feed {
             if let Some(slot) = self.battles.iter_mut().find(|b| &b.battle_id == id) {
                 slot.spectators.remove(player_id);
+                slot.profiles_told.remove(player_id);
             }
         }
         vec![out_msg(
@@ -15922,6 +15935,7 @@ impl WorldActor {
             if let Some(slot) = self.battle_by_id(&id) {
                 out.extend(self.gauge_update_msgs(slot));
             }
+            out.extend(self.boss_profile_msgs(&id));
         }
 
         self.prof.lap(&mut mark, "battles");
@@ -16369,6 +16383,29 @@ impl WorldActor {
         // reads as the fight having frozen.
         let who = self.audience_of(slot);
         broadcast_ser(who.iter().map(String::as_str), wb::GaugeUpdate::TYPE, &msg)
+    }
+
+    /// What the bosses in a fight are weak to and strong against, for whoever has a Hunter and has
+    /// not been told this yet (UX-49). The server keeps it from everybody else.
+    fn boss_profile_msgs(&mut self, battle_id: &str) -> Vec<Outgoing> {
+        let Some(slot) = self.battle_by_id(battle_id) else { return Vec::new() };
+        let now: Vec<wb::BossProfile> = slot.battle.boss_profiles().map(|(id, takes)| sort_profile(id, takes)).collect();
+        if now.is_empty() && slot.profiles_told.is_empty() {
+            return Vec::new();
+        }
+        let mut readers = self.audience_of(slot);
+        readers.retain(|pid| self.perks_for(pid).hunter_intel > 0);
+        let Some(slot) = self.battle_by_id_mut(battle_id) else { return Vec::new() };
+        slot.profiles_told.retain(|pid, _| readers.contains(pid));
+        let mut out = Vec::new();
+        for pid in readers {
+            if slot.profiles_told.get(&pid) == Some(&now) {
+                continue;
+            }
+            out.push(out_msg(&pid, &wb::BossProfiles { battle_id: battle_id.to_string(), bosses: now.clone() }));
+            slot.profiles_told.insert(pid, now.clone());
+        }
+        out
     }
 
     /// Translate one battle's engine events into wire messages, handling its
@@ -23225,6 +23262,33 @@ mod delve_tests {
                 assert!(listed.contains(&ty.to_wire().to_lowercase().as_str()), "{boss} says nothing of {ty:?}: {read}");
             }
         }
+    }
+
+    /// UX-49: in the fight a Hunter is told once, and again when it changes. Nobody else is told,
+    /// and an ordinary pack has nothing to tell.
+    #[test]
+    fn only_a_hunter_is_told_what_hurts_a_boss_in_its_fight() {
+        let told = |class: CharacterClass, boss: Option<&str>| {
+            let (mut w, key) = descend_as(&[class], 1);
+            let def = w.dungeons[&key].def().clone();
+            let placed = def.placements.iter().find(|p| matches!(def.objects.get(&p.id), Some(ObjectKind::Spawn { .. }))).unwrap();
+            let (id, floor) = (placed.id.clone(), placed.floor);
+            let (biome, eff_dist) = (def.floor_biome(floor).to_string(), w.dungeons[&key].effective_distance(floor));
+            let fight = DungeonFight { cleared_id: &id, boss_kind: boss, count: 1, biome: &biome, eff_dist, floor, opening: meld_battle::Opening::Rolled };
+            let _ = w.start_dungeon_battle("p1", key, fight);
+            let battle = w.battles[0].battle_id.clone();
+            let first = w.boss_profile_msgs(&battle).len();
+            assert!(w.boss_profile_msgs(&battle).is_empty(), "told twice");
+            (w, battle, first)
+        };
+        assert_eq!(told(CharacterClass::Hunter, None).2, 0);
+        assert_eq!(told(CharacterClass::Explorer, Some("pyrewarden")).2, 0);
+        let (mut w, battle, first) = told(CharacterClass::Hunter, Some("pyrewarden"));
+        assert_eq!(first, 1);
+        let read = &mut w.battles[0].profiles_told.get_mut("p1").expect("told")[0];
+        assert_eq!((read.weak.first(), read.immune.contains(&DamageType::Fire)), (Some(&DamageType::Water), true));
+        read.weak.clear();
+        assert_eq!(w.boss_profile_msgs(&battle).len(), 1, "it changed and nobody was told");
     }
 
     #[test]
