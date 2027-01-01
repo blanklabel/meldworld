@@ -343,6 +343,9 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
         .filter(|c| c.hp > 0 && c.monster_kind.as_deref() != Some("Chorister"))
         .min_by_key(|c| c.hp)
         .map_or(boss, |c| &c.combatant_id);
+    // Her parts are weaker than he is, and he is the one to stop.
+    let mender = foes.iter().find(|c| c.hp > 0 && c.monster_kind.as_deref() == Some(trials::COGWRIGHT));
+    let weakest = mender.map_or(weakest, |c| &c.combatant_id);
     let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
     let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
     let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;
@@ -871,7 +874,7 @@ fn verdicts(
     let pace = if play == Play::Auto { AT_ONCE } else { BY_HAND };
     let mut rows: Vec<_> = trials::trials_of(cell.0).map(|t| (t.watch, 0, 0)).collect();
     // A party of its level on auto-battle falls before its move at half health opens.
-    let level = cell.1 + if cell.0 == "ashenleviathan" { 20 } else { 0 };
+    let level = cell.1 + if ["ashenleviathan", "termina"].contains(&cell.0) { 20 } else { 0 };
     for s in 0..fights {
         let mut battle = set_up(b, cell, classes, level, None, true, s * 7919 + 1);
         for (watch, right) in fight(&mut battle, classes, level, play, pace).verdicts {
@@ -886,20 +889,32 @@ fn verdicts(
 #[test]
 fn auto_battle_does_not_answer_a_boss_s_move() {
     let b = Balance::load_default().unwrap();
-    let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
-    for cell in BOSSES.iter().chain(MAJOR).copied().chain([HIDDEN, ("briarlord", 5)]) {
+    let meets = |cell: (&str, i32)| {
         // Most of them fall to these before many moves have closed.
-        let soon_over = cell == HIDDEN || cell.0 == "pyrewarden";
+        let soon_over = cell == HIDDEN || ["pyrewarden", "termina"].contains(&cell.0);
         let fights = if soon_over { FIGHTS } else { FEW };
+        let mut met = Vec::new();
         for (name, classes) in every_party() {
             for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, fights) {
-                *asked.entry(watch).or_default() += of;
+                met.push((watch, of));
                 assert!(right * 5 <= of, "{cell:?} {watch:?}: {name} answered {right} of {of}");
             }
         }
-    }
+        met
+    };
+    let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
+    std::thread::scope(|s| {
+        let cells = BOSSES.iter().chain(MAJOR).copied().chain([HIDDEN, ("briarlord", 5)]);
+        let meets = &meets;
+        for boss in cells.map(|cell| s.spawn(move || meets(cell))).collect::<Vec<_>>() {
+            for (watch, of) in boss.join().expect("a boss") {
+                *asked.entry(watch).or_default() += of;
+            }
+        }
+    });
     for t in trials::TRIALS {
         let of = asked.get(&t.watch).copied().unwrap_or(0);
+        println!("{} {:?}: asked {of} times", t.boss, t.watch);
         assert!(of >= 50, "{} {:?}: asked only {of} times", t.boss, t.watch);
     }
 }

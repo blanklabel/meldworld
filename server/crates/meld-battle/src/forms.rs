@@ -15,7 +15,7 @@ pub(super) fn speed(tune: &meld_balance::Forms, form: Form) -> f64 {
 impl Battle {
     /// Whether `a` is something it can do in the shape, and the stage, it is in.
     pub(super) fn in_form(&self, i: usize, a: &MonsterAbility) -> bool {
-        (a.form.is_none() || a.form == self.fighters[i].form) && self.in_stage(i, &a.ability_kind)
+        (a.form.is_none() || a.form == self.fighters[i].form) && self.in_stage(i, &a.ability_kind) && self.has_the_part_for(i, &a.ability_kind)
     }
 
     pub(super) fn form_modifier(&self, i: usize, ty: DamageType) -> f64 {

@@ -57,6 +57,7 @@ const KIND_BOTH:   f32 = 36.0;
 const KIND_UNDER:  f32 = 37.0;
 const KIND_DROWNED: f32 = 40.0;
 const KIND_SUNK: f32 = 41.0;
+const KIND_COLD:   f32 = 45.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -248,6 +249,11 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
     } else if (kind == KIND_UNDER) {
         s.rgb = mix(vec3<f32>(0.62, 0.54, 0.50), vec3<f32>(2.5, 0.95, 0.20), v) * (1.0 + slope * 0.35);
         s.rim = mix(vec3<f32>(0.07, 0.05, 0.05), vec3<f32>(0.20, 0.04, 0.01), v);
+    } else if (kind == KIND_COLD) {
+        let iron = vec3<f32>(0.66, 0.72, 0.82) * (0.80 + grain * 0.30) * (1.0 + slope * 0.6);
+        s.rgb = mix(iron, vec3<f32>(0.24, 0.27, 0.33) * (0.8 + grain * 0.4), w);
+        s.rgb = mix(s.rgb, vec3<f32>(1.9, 2.7, 3.1), v);
+        s.rim = mix(vec3<f32>(0.02, 0.03, 0.05), vec3<f32>(0.05, 0.22, 0.40), v);
     } else if (kind == KIND_PASSED) {
         let ember = mix(vec3<f32>(0.62, 0.26, 0.14), vec3<f32>(2.3, 0.95, 0.24), v) * (1.0 + slope * 0.25);
         s.rgb = mix(ember, vec3<f32>(0.30, 0.29, 0.30), w);

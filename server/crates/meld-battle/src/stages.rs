@@ -27,13 +27,14 @@ pub(super) struct Stages {
     pub(super) water: mire::Water,
     pub(super) choir: choir::Choir,
     pub(super) worm: worm::Worm,
+    pub(super) works: parts::Works,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -303,7 +304,7 @@ impl Battle {
             Watch::Volley => o.hands.shots.is_empty() && o.hands.wasted && o.hands.missed == 0,
             Watch::Chained => o.tie.ends.iter().any(|e| self.fighters[*e].kind == CombatantKind::Player && !self.can_answer(*e)),
             Watch::Prey => o.hunt.over && o.hunt.lost && o.hunt.missed == 0,
-            Watch::Reach | Watch::Patched | Watch::Passed | Watch::Under | Watch::Inhale => self.able().is_empty(),
+            Watch::Reach | Watch::Patched | Watch::Passed | Watch::Under | Watch::Inhale | Watch::ColdStart => self.able().is_empty(),
             Watch::Both => o.mark.is_none_or(|m| !self.can_answer(m)),
             Watch::Wings => !o.tie.opened && o.mark.is_some_and(|m| !self.can_answer(m)),
             _ => false,

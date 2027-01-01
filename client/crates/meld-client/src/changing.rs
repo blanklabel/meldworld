@@ -30,6 +30,8 @@ type Clips = Vec<(&'static str, Vec<Handle<Image>>)>;
 
 struct Art {
     still: Handle<Image>,
+    /// For a boss that has a loop drawn for standing about.
+    idle: Vec<Handle<Image>>,
     clips: Clips,
     change: Vec<Handle<Image>>,
     /// The look before, with this one coming through: how it stands, and then its attack.
@@ -46,6 +48,10 @@ fn folder(boss: &str, look: &str) -> String {
 /// What it plays in a fight.
 fn moves_of(boss: &str) -> impl Iterator<Item = &'static str> {
     boss_clips(boss).iter().map(|c| c.0).filter(|c| !["walk", "idle"].contains(c))
+}
+
+fn stands_about(boss: &str) -> bool {
+    boss_clips(boss).iter().any(|c| c.0 == "idle")
 }
 
 /// As it starts to change, and as the last of it goes.
@@ -67,6 +73,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("welded") => [Cue::FireWhoosh, Cue::PlatesClang],
         Some("unlit") => [Cue::FireWhoosh, Cue::FireOut],
         Some("cloaked") => [Cue::FireBurst, Cue::FireWhoosh],
+        Some("stoked") => [Cue::CogWind, Cue::FireBurst],
+        Some("cold") => [Cue::FireOut, Cue::CogSnap],
         Some("risen") => [Cue::StoneCrack, Cue::StoneShatter],
         Some("drawing") => [Cue::BreathIn, Cue::FireBurst],
         Some("gilt") => [Cue::StoneCrack, Cue::SongSwell],
@@ -90,6 +98,7 @@ impl Art {
         let last = stages_of(boss).last().and_then(|s| s.look) == Some(look);
         Art {
             still: server.load(format!("{at}/rotations/south.png")),
+            idle: if stands_about(boss) { clip("idle", FRAMES) } else { vec![] },
             clips: moves_of(boss).map(|name| (name, clip(name, FRAMES))).collect(),
             change: clip("change", FRAMES),
             showing: clip("showing", FRAMES + 1),
@@ -147,6 +156,15 @@ fn worn(art: &HashMap<&'static str, Art>, own: &CharacterFrames, boss: &str, loo
     (still, clips)
 }
 
+/// Its loop outranks its still, so a change that left the loop alone would not be seen.
+fn standing(art: &HashMap<&'static str, Art>, own: &CharacterFrames, look: Option<&str>, held: Option<&Handle<Image>>) -> Vec<Handle<Image>> {
+    match (held, look) {
+        (Some(one), _) => vec![one.clone()],
+        (None, Some(l)) => art.get(l).map(|a| a.idle.clone()).unwrap_or_default(),
+        (None, None) => own.clips.get("idle").map(|c| c[0].clone()).unwrap_or_default(),
+    }
+}
+
 pub(crate) fn wear_the_look(
     time: Res<Time>,
     battle: Res<BattleData>,
@@ -200,6 +218,9 @@ pub(crate) fn wear_the_look(
         crate::worm::heated(&mut rings, &wa.server, &mut images, him, sinks, &mut still, &mut clips);
     }
     let turning = frame.is_some();
+    if stands_about(boss) {
+        clips.push(("idle", standing(&s.art, &own, want, frame.as_ref().or(showing.then_some(&still)))));
+    }
     let still = frame.unwrap_or(still);
     for (actor, mut sprite) in &mut actors {
         if actor.id != him.id {
@@ -214,7 +235,7 @@ pub(crate) fn wear_the_look(
         }
         for (name, clip) in &clips {
             let has = sprite.frames.clips.get(*name).and_then(|c| c[0].first());
-            if has != clip.first() && clip.iter().all(ready) {
+            if has != clip.first() && !clip.is_empty() && clip.iter().all(ready) {
                 sprite.frames.clips.insert((*name).into(), std::array::from_fn(|_| clip.clone()));
             }
         }
@@ -370,7 +391,7 @@ mod tests {
         for (boss, look) in meld_proto::bosses::keys().filter(staged).flat_map(|b| stages_of(b).filter_map(move |s| Some((b, s.look?)))) {
             let at = root.join(folder(boss, look));
             assert!(at.join("rotations/south.png").exists(), "{look}");
-            for (clip, n) in moves_of(boss).map(|c| (c, FRAMES)).chain([("change", FRAMES), ("showing", FRAMES + 1)]) {
+            for (clip, n) in moves_of(boss).map(|c| (c, FRAMES)).chain([("change", FRAMES), ("showing", FRAMES + 1)]).chain(stands_about(boss).then_some(("idle", FRAMES))) {
                 let drawn = std::fs::read_dir(at.join(format!("animations/{clip}/south"))).unwrap().count();
                 assert_eq!(drawn, n, "{look} {clip}");
             }
@@ -380,6 +401,25 @@ mod tests {
             let drawn = std::fs::read_dir(root.join(format!("bosses/rustfang_welded/worn{n}/animations/showing/south"))).unwrap().count();
             assert_eq!(drawn, FRAMES + 1, "{n} plates");
         }
+    }
+
+    #[test]
+    fn a_boss_that_stands_about_does_it_in_the_look_it_has() {
+        let one = |n: u128| Handle::<Image>::Uuid(bevy::asset::uuid::Uuid::from_u128(n), std::marker::PhantomData);
+        let art = Art { still: one(1), idle: vec![one(2), one(3)], clips: vec![], change: vec![], showing: vec![], plated: vec![], plated_showing: vec![] };
+        let art = HashMap::from([("cold", art)]);
+        let own = CharacterFrames {
+            idle: std::array::from_fn(|_| one(4)),
+            walk: std::array::from_fn(|_| vec![]),
+            clips: HashMap::from([("idle".to_string(), std::array::from_fn(|_| vec![one(5)]))]),
+            glow: None,
+            dyed: None,
+            coat: None,
+        };
+        assert_eq!(standing(&art, &own, None, None), [one(5)]);
+        assert_eq!(standing(&art, &own, Some("cold"), None), [one(2), one(3)]);
+        assert_eq!(standing(&art, &own, Some("cold"), Some(&one(9))), [one(9)], "partway through a change");
+        assert!(stands_about("termina") && !stands_about("pyrewarden"));
     }
 
     #[test]

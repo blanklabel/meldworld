@@ -57,9 +57,12 @@ pub(super) fn signal(c: &Scene, page: &mut Page) {
     }
 
     let lamps = show.chunks();
+    let twice = show.row.trial().watch == Watch::Express;
+    let across = if twice { lamps.div_ceil(2) } else { lamps };
     let passed = (show.input.progress * lamps as f32).round() as usize;
     for j in 0..lamps {
-        let at = Vec2::new(c.at.x + ((j as f32 + 0.5) / lamps as f32 - 0.5) * 1.8 * c.half(), c.at.y - 1.65 * cap);
+        let up = if twice && j >= across { 0.0 } else if twice { 1.15 } else { 0.0 };
+        let at = Vec2::new(c.at.x + (((j % across) as f32 + 0.5) / across as f32 - 0.5) * 1.8 * c.half(), c.at.y - (1.65 + up) * cap);
         page.stroke(at, Vec2::new(at.x, c.at.y - 0.95 * cap), 0.09 * cap, false, false, Vec3::new(0.16, 0.15, 0.17), seen);
         page.prop(Part::Spark, at, Vec2::splat(0.95 * cap), 0.0, [0.0; 3], Vec3::new(0.02, 0.02, 0.03), seen * 1.0);
         let now = j == passed && show.over.is_none();

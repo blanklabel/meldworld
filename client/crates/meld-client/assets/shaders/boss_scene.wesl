@@ -46,6 +46,7 @@ const KIND_BOTH: i32 = 36;
 const KIND_UNDER: i32 = 37;
 const KIND_DROWNED: i32 = 40;
 const KIND_SUNK: i32 = 41;
+const KIND_COLD: i32 = 45;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;

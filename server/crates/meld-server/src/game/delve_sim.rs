@@ -1987,7 +1987,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         Heard::Asked(Answer::Strike) if h.has(trials::GUARD_TOKEN) => Some(h.strike(&the_boss.combatant_id)),
         Heard::Asked(a) => Some(raise().or_else(|| mend(0.35)).or_else(|| salve(0.25)).unwrap_or_else(|| match a {
             Answer::StrikeTheBare => h.blow(wearing(foes, trials::BARE_TOKEN)),
-            Answer::StrikeTheBody => match foes.iter().find(body) {
+            Answer::StrikeTheBody => match foes.iter().filter(body).max_by_key(|f| f.monster_kind.as_deref() == Some(trials::COGWRIGHT)) {
                 Some(b) if h.class == "psyker" => h.blow(Some(b.combatant_id.clone())),
                 Some(b) => h.kit_of(&b.combatant_id, &[Target::Enemy]),
                 None => h.kit(&the_boss.combatant_id),

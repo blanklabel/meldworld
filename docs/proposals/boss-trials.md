@@ -101,8 +101,10 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **ashenleviathan** | `Bare`: strike the one bare ring of three | Acts | yes | 11% to all |
 | **ashenleviathan**, second stage | `Under`: whoever it stops under guards | Acts | yes | 24% to that hero, 8% if guarding |
 | **ashenleviathan**, third stage | `Inhale`: strike while its fire is at a broken ring, or all guard when it reaches the mouth | Acts | yes | 11% to each, 6% if guarding |
-| **termina** | `Signals`: whoever is lit guards, one after another | Channel | yes | 18% to all |
-| **termina**, Injured | `Body`: break the Cogwright, who fights | Channel | yes | She heals 8% |
+| **termina** | `Signals`: whoever is lit guards, one after another | Acts | yes | 18% to all |
+| **termina**, second stage | `Body`: bring down the Cogwright, who mends her | Acts | yes | She heals 8%, and keeps what he put back |
+| **termina**, third stage | `ColdStart`: strike the part the current is in, and no other | Acts | yes | She heals 6% for each part still on her |
+| **termina**, third stage | `Express`: as `Signals`, twice round | Acts | yes | 18% to all |
 | **nestiph** | `Pods`: have all three cut at once | Acts | yes | 18% to all |
 | **nestiph**, Injured | `Wake`: a friend's blow on the hero the spores took | Acts | yes | She heals 8% |
 | **slake** | `Feed`: one blow a hero and no more, with a guard, then leave him be | Channel | yes | Too few: 18% to all. Too many: he heals |
@@ -255,6 +257,7 @@ No new messages. Tokens ride `statuses`:
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
   | Ashenleviathan's breath | The picture is dragged to its mouth, out of focus, and only the worm stays sharp; held, all of it is sharp and hot. Under the floor, cracks open at one hero's feet and then another's | A blast of heat |
   | Termina's signals | Night, and a head lamp getting nearer | It comes through |
+  | Termina's cold start | Cold and dark, with one part of her lit at a time and current running to it | All of her lights up |
   | Termina's Cogwright | Brass wheels bite in from two corners, slower as she is hurt | They spin up |
   | Nestiph's pods | Green, and breathing | It bursts |
   | Nestiph's spores | Out of focus, with spores falling | |

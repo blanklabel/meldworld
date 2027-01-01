@@ -1,9 +1,9 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198), the Sepulcher (DG-213), the Hollow Bishop (DG-214), Ironmaw (DG-215) and the Mire Drowned (DG-216, DG-218), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
-> [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
-> Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
+> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198), the Sepulcher (DG-213), the Hollow Bishop (DG-214), Ironmaw (DG-215), the Mire Drowned (DG-216, DG-218) and Termina (DG-220), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for
+> Nestiph, Slake and Ometus are first drafts for EB-3 to EB-5.
 
 ## Why
 
@@ -269,7 +269,8 @@ what it did. The Cogwright walks out and puts it back unless struck off it.
 | **2. Repairs** | *"The Cogwright climbs out of the works."* All three parts, and him mending. The party cannot keep all three down, and picks which it can live with. Skills used near her heat the Boiler, as on her floor, until it bursts over everybody. |
 | **3. Cold start** | *"All stop."* She goes dark and still, and looks beaten. Then she starts to turn over. How much health she comes back with is the parts still on her. When she is up, one last train runs, with every signal lit twice. |
 
-A Winder that got away on her floor starts the fight with a part already mended.
+A Winder that got away on her floor starts the fight with a part already mended. Built in DG-220. A move
+of hers answered takes every part off her.
 
 ### Nestiph (EB-3): five gimmicks
 

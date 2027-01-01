@@ -24,6 +24,7 @@ mod scrap;
 mod choir;
 mod cinders;
 mod worm;
+mod engine;
 mod little;
 mod major;
 mod sorrow;
@@ -131,6 +132,7 @@ pub(crate) enum Kind {
     Under = 37,
     Drowned = 40,
     Sunk = 41,
+    Cold = 45,
 }
 
 impl Kind {
@@ -640,6 +642,30 @@ pub(crate) const ROWS: &[Row] = &[
         missed: Cue::CogWind,
     },
     Row {
+        boss: "termina",
+        row: 2,
+        kind: Kind::Cold,
+        hold: 1.0,
+        opens: Cue::CogSnap,
+        turns: None,
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::TrainHit,
+    },
+    Row {
+        boss: "termina",
+        row: 3,
+        kind: Kind::Signal,
+        hold: 1.0,
+        opens: Cue::SignalBell,
+        turns: Some(Cue::TrainBed),
+        bed: Some(Cue::TrainBed),
+        hit: Some(Cue::SignalBell),
+        answered: Cue::TrainPass,
+        missed: Cue::TrainHit,
+    },
+    Row {
         boss: "nestiph",
         row: 0,
         kind: Kind::Pod,
@@ -1017,6 +1043,9 @@ impl Show {
                             Kind::Under => Cue::StoneCrack,
                             _ => Cue::ThornCreak,
                         });
+                    }
+                    if self.row.kind == Kind::Cold && now.phase == Phase::Open && now.bare.is_some() && now.bare != self.input.bare {
+                        play(Cue::HitLightning);
                     }
                     self.input = now.clone();
                 }
@@ -1462,6 +1491,7 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Passed => cinders::passed(&scene, page),
         Kind::Both => cinders::both(&scene, page),
         Kind::Under => worm::under(&scene, page),
+        Kind::Cold => engine::cold(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2835,7 +2865,7 @@ pub(crate) const DROWNED: &str = "Drowned";
 pub(crate) const CHORISTER: &str = "Chorister";
 pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
-pub(crate) const COGWRIGHT: &str = "Cogwright";
+pub(crate) use meld_proto::trials::COGWRIGHT;
 pub(crate) const POD: &str = "Pod";
 /// Seconds; the length of the grinding cue.
 const RISE: f32 = 1.9;
@@ -2858,6 +2888,7 @@ pub(crate) fn summoned_look(
         crate::allfather::SLIMELING => {
             Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }
+        name if meld_proto::trials::PARTS.contains(&name) => Some((crate::bolted::frames(&wa.server, name), Color::WHITE, crate::bolted::SIZE)),
         CINDER => Some((crate::cinders::frames(&wa.server), Color::WHITE, crate::cinders::SIZE)),
         CHORISTER => Some((crate::choir::frames(&wa.server), Color::WHITE, crate::choir::SIZE)),
         SHADE => Some((crate::gloam::shade_frames(&wa.server), Color::WHITE, crate::gloam::SHADE_SIZE)),
