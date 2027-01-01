@@ -4436,7 +4436,7 @@ hours_each = 2
 lone_hours = 3
 hours_first_ticks = 60
 hours_gap_ticks = 12          # between one hero's and the next
-hours_lap_ticks = 55          # at least, between two of one hero's
+hours_lap_ticks = 85          # at least, between two of one hero's
 hour_hit = 0.24
 hour_hit_guarded = 0.03
 # While the hours are lit he sees it all, and then does it all back.
