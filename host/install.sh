@@ -40,9 +40,7 @@ if [ ! -e "$HOME_DIR/meld.env" ]; then
   install -m 600 "$FROM/meld.env.example" "$HOME_DIR/meld.env"
   printf '\n# Made by install.sh. The database keeps the first one it was given, so do not change it.\nMELD_PGPASSWORD=%s\n' \
     "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" >> "$HOME_DIR/meld.env"
-fi
-if grep -q '^MELD_SITE=play.example.com' "$HOME_DIR/meld.env"; then
-  echo "Now put your server's name and your own address in it, then run this again:"
+  echo "Now say who may connect (MELD_ALLOWED), then run this again:"
   echo "  sudo nano $HOME_DIR/meld.env"
   exit 0
 fi

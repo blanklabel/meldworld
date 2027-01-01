@@ -48,7 +48,7 @@ boss_tiers = [
 ]
 
 # Each boss's size against an overworld gatekeeper of its level, wherever it is drawn (AD-8).
-boss_hp_percent = { gloamhound = 18, rustfang = 24, choirmother = 18, pyrewarden = 22, briarlord_returned = 21, sepulcher = 31, hollowbishop = 22, ironmaw = 16, weepingcolossus = 31, miredrowned = 20 }
+boss_hp_percent = { gloamhound = 18, rustfang = 29, choirmother = 16, pyrewarden = 20, briarlord_returned = 21, sepulcher = 31, hollowbishop = 22, ironmaw = 16, weepingcolossus = 31, miredrowned = 20 }
 
 [legend]
 # a pack to a spot; the number is how many stand and fight
@@ -1227,6 +1227,7 @@ on_enter_spawn = true
 [boss.B5]
 sprite = "ashenleviathan"
 on_enter_spawn = true
+hp_percent = 72
 
 # Boss rooms, placed wherever the boss is drawn, so walls are relative to `@`: at most 3 cells
 # east, the ashfall floor is no wider.
