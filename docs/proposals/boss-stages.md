@@ -1,8 +1,7 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207), the Gloamhound (DG-209), the Sepulcher (DG-213)
-> and the Hollow Bishop (DG-214), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198), the Sepulcher (DG-213) and the Hollow Bishop (DG-214), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -135,7 +134,8 @@ DG-209.
 ### Rustfang
 
 A bear built out of armor plate. **Builds:** *plates*. Each one on it is a step of power and slows it
-a little. With none it is quick and soft.
+a little. With none it is quick and soft. Built in DG-210. It reaches three times in a move, not once
+a turn, so that there is a rest to be caught out in between.
 
 | | |
 |---|---|
@@ -149,19 +149,21 @@ a little. With none it is quick and soft.
 
 A nun with six arms, and a choir to conduct. **Builds:** *voices*. Three Choristers stand behind her.
 Each one singing adds a step of power every few turns. They cannot be killed. A blow hushes one for
-about ten seconds; a blow at everybody hushes all of them for three.
+about ten seconds; a blow at everybody hushes all of them for three. Built in DG-211. One is with her
+from the start and the other two come in with her second stage, and a small party's blows hush for
+longer, or a hero alone could never quiet three of them at once.
 
 | | |
 |---|---|
 | **1. She sings** | As now: her song takes a hero, and a friend's blow wakes them. One Chorister. |
-| **2. A new voice** | *"{hero} knows the words."* Three Choristers, and the hero she takes stands with them and sings for her: another voice until somebody wakes them. |
+| **2. A new voice** | *"Something sings through {hero}."* Three Choristers, and the hero she takes stands with them and sings for her: another voice until somebody wakes them. |
 | **3. All together** | *"Breathe in."* She draws every voice into one great verse. It is as big as the number still singing when she lets go, so the party spreads its blows and leaves nobody singing. Voices she had saved up count too. |
 
 ### The Pyrewarden
 
 A furnace in armor, blue fire on his fists and a red core. **Builds:** *cinders*. Every blow that feeds
 his fire throws out a Cinder, a small burning thing that stands by him and warms the core. Each is a
-step of power. A party that makes no mistakes never sees one.
+step of power. A party that makes no mistakes never sees one. Built in DG-212.
 
 | | |
 |---|---|
@@ -325,6 +327,7 @@ Moves that name two heroes, or one hero and the others, change for a party with 
 | Pyrewarden 2 | The fire has nobody to go to. A guard puts it out, and he stays bare. |
 | Pyrewarden 3 | The lone hero is the one burning, so their blows are safe while it lasts. |
 | Choirmother 2 | As now: a guard breaks the song. |
+| Choirmother 3 | A hush lasts nearly twice as long, so three of the hero's turns quiet all three. |
 | Ironmaw 2 | The hero is drawn to a needle in the floor, and guards as they reach it. |
 | Sepulcher 3 | The earth stirs for longer, and one blow drives it back. |
 | Weeping Colossus 2 | The chain joins the hero to the Colossus. Each blow struck out of a guard pulls at it, and one struck without a guard hurts the hero. |

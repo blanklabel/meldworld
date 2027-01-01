@@ -420,15 +420,17 @@ pub(crate) const BOSSES: &[Death] = &[
         ],
         ..PLAIN
     },
-    // It burns down from the horns to a shape of ash, and the wind has that.
+    // Its fire all runs out at the mouth, and the rings behind it go cold and drop, from the tail up.
     Death {
         key: "ashenleviathan",
-        secs: 3.6,
+        secs: 3.8,
+        stirs: &[(0.0, 1.5, Stir::Tremble(0.02)), (0.1, 0.9, Stir::Swell(0.07)), (1.1, 1.9, Stir::Slump(0.16))],
         acts: &[
-            Act { take: Take::Some(0.22), extra: true, order: Order::Down, from: 0.15, over: 1.2, up: 0.6, spread: 0.2, sway: 0.07, drag: 0.6, hues: &[(0.0, 0.0, FIRE)], live: 0.3, fade: 0.6, floor: Floor::None, ..LOOSE },
-            Act { order: Order::Down, from: 1.9, over: 0.8, ragged: 0.12, side: 0.3, push: 1.9, up: 0.16, spread: 0.14, sway: 0.04, hues: &[(-1.85, 0.05, FIRE), (-1.6, 0.1, Hue::Ash([0.62, 0.60, 0.62]))], live: 0.2, fade: 0.45, floor: Floor::None, ..LOOSE },
+            Act { take: Take::Over(0.62), extra: true, piece: 3.0, order: Order::Any, from: 0.1, over: 1.7, up: 1.5, side: 0.5, spread: 0.5, fall: 1.7, drag: 0.4, hues: &[(0.0, 0.0, FIRE)], live: 0.6, fade: 0.5, floor: Floor::Hard(0.2), ..LOOSE },
+            Act { piece: 4.0, order: Order::Up, from: 0.9, over: 1.7, ragged: 0.10, up: 0.1, spread: 0.16, fall: 2.6, spin: 0.5, hues: &[(-0.9, 0.3, FIRE), (-0.35, 0.3, Hue::Ash([0.30, 0.27, 0.28]))], floor: Floor::Hard(0.25), live: 0.45, fade: 0.5, ..LOOSE },
         ],
-        lights: &[(0.05, 1.5, [1.0, 0.5, 0.15], 1.4)],
+        jolts: &[(1.0, 0.3), (1.5, 0.4), (2.0, 0.45), (2.5, 0.6)],
+        lights: &[(0.05, 1.9, [1.0, 0.5, 0.15], 2.0)],
         ..PLAIN
     },
     // He comes undone in roses, from the hands in, and they circle where he stood.
