@@ -629,6 +629,8 @@ pub(crate) fn spawn_enemy_actor(
     );
     let base_tint = summoned.as_ref().map_or(base_tint, |s| s.1);
     let base_tint = one.map_or(base_tint, |o| o.dye(base_tint));
+    let ghost = crate::burial::stone_of(c).is_some();
+    let base_tint = if ghost { crate::burial::PALE } else { base_tint };
     let (root, base_tint) = match boss_key {
         Some(meld_proto::bosses::HIDDEN) => {
             let nearer = if root.z < -4.0 { crate::allfather::NEARER } else { 0.0 };
@@ -654,7 +656,11 @@ pub(crate) fn spawn_enemy_actor(
     if let Some(frames) = boss_frames.or(summoned.map(|s| s.0)).or(creature_frames).as_ref() {
         // Animated boss/creature actor: same CharSprite pattern spawn_hero_actor uses,
         // driven by the same generic `hd2d::animate_chars` system.
-        let mat = mats.add(hd2d::sprite_material(base_tint, frames.idle[0].clone()));
+        let mut made_of = hd2d::sprite_material(base_tint, frames.idle[0].clone());
+        if ghost {
+            made_of.alpha_mode = AlphaMode::Blend;
+        }
+        let mat = mats.add(made_of);
         let mut sprite = CharSprite::new(frames.clone(), mat.clone(), root);
         sprite.facing = facing;
         // The little ones walk a road of their own, and look where it goes.
@@ -692,6 +698,9 @@ pub(crate) fn spawn_enemy_actor(
             ));
             if let Some(elite) = elite {
                 body.insert(elite);
+            }
+            if ghost {
+                body.insert(bevy::light::NotShadowCaster);
             }
             let burns = frames.glow.filter(|_| elite.is_none());
             if let Some(light) = crate::living_light::body_light(burns, crate::living_light::phase_of(&c.id), h * 0.5) {
@@ -979,6 +988,7 @@ pub(crate) fn sync_battle_actors(
             called.push((c.id.clone(), seat + seat.try_normalize().unwrap_or(Vec3::NEG_Z) * RUNS_IN_FROM));
         }
     };
+    let behind = crate::burial::behind_their_ghosts(&mut enemies);
     let rear: Vec<bool> =
         enemies.iter().map(|c| c.statuses.iter().any(|s| s == "row:back")).collect();
     let (front_n, back_n) =
@@ -997,6 +1007,10 @@ pub(crate) fn sync_battle_actors(
             let seat = turn.seat(seat_round(side, rear[i], at, n));
             runs_in(c, seat.0);
             spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, seat, h);
+            if let Some(stone) = behind.get(&c.id) {
+                let at = (seat.0 + turn.place(crate::burial::BEHIND), seat.1);
+                spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), stone, at, h);
+            }
         }
         stood.0.extend(called);
         return;
@@ -1018,6 +1032,10 @@ pub(crate) fn sync_battle_actors(
         let seat = turn.seat((Vec3::new(x, 0.0, cz + z_off), Vec2::new(0.0, 1.0)));
         runs_in(c, seat.0);
         spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, seat, h);
+        if let Some(stone) = behind.get(&c.id) {
+            let at = (seat.0 + turn.place(crate::burial::BEHIND), seat.1);
+            spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), stone, at, h);
+        }
     }
     stood.0.extend(called);
 }
@@ -1473,6 +1491,8 @@ pub(crate) fn animate_battle_actors(
         let wears = |t: &str| battle.view(&s.id).is_some_and(|c| c.statuses.iter().any(|s| s.starts_with(t)));
         let glow = if player {
             LinearRgba::rgb(dark * 1.15, dark * 1.035, dark * 0.805)
+        } else if wears(meld_proto::trials::GHOST_TOKEN) {
+            crate::burial::ghost_light(time.elapsed_secs(), crate::living_light::phase_of(&s.id))
         } else if wears(meld_proto::trials::SUMMONED_TOKEN) {
             // A trial's summoned body stands beyond the lamps.
             let g = dark * feel.boss_glow_trial;
@@ -2237,6 +2257,10 @@ pub(crate) fn grey_idle(battle: &BattleData, mut rows: Vec<MenuEntry>) -> Vec<Me
 /// is what wakes them. Last, so the cursor still starts on the enemy.
 pub(crate) fn targets_for(battle: &BattleData, hero: &str, side: Side) -> Vec<(String, String)> {
     let mut rows = valid_targets(battle, side);
+    let gone = |id: &str| battle.view(id).is_some_and(crate::burial::is_under);
+    if rows.iter().any(|(_, id)| !gone(id)) {
+        rows.retain(|(_, id)| !gone(id));
+    }
     if side == Side::Enemy {
         let taken = taken_ally(battle, hero);
         rows.extend(valid_targets(battle, Side::Ally).into_iter().filter(|(_, id)| taken == Some(id)));

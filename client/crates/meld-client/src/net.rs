@@ -4108,7 +4108,7 @@ impl Inner {
                     // Summoned bodies are announced by the boss words and are no pack.
                     use meld_proto::statuses::{CALLED_TOKEN, HALVED_TOKEN, OFF_TOKEN};
                     let grown = |s: &String| {
-                        s == meld_proto::trials::SUMMONED_TOKEN || [HALVED_TOKEN, OFF_TOKEN, CALLED_TOKEN].iter().any(|t| s.starts_with(t))
+                        s == meld_proto::trials::SUMMONED_TOKEN || [meld_proto::trials::GHOST_TOKEN, HALVED_TOKEN, OFF_TOKEN, CALLED_TOKEN].iter().any(|t| s.starts_with(t))
                     };
                     let n = combatants.iter().filter(|c| !c.statuses.iter().any(grown)).count();
                     self.out.push_back(ServerMsg::CombatantsJoined { combatants });

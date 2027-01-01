@@ -1972,6 +1972,21 @@ fn name_heroes(
     }
 }
 
+/// The kind of each pack the party has beaten on this floor, for a boss that raises them (DG-213).
+fn beaten_on(d: &meld_dungeon_run::DungeonInstance, floor: usize, biome: &str) -> Vec<String> {
+    let span = d.def().floor_span(floor);
+    let mut fell: Vec<&String> = d.packs().filter(|(id, b)| span.contains(&b.floor) && d.is_active(id)).map(|(id, _)| id).collect();
+    fell.sort();
+    let mut kinds: Vec<String> = Vec::new();
+    for id in fell {
+        let kind = meld_world::dungeon_creature_kind(biome, d.roster_index(id, 0)).to_string();
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
 /// The rigged ground on a delve floor (DG-59): each armed trap that has rigged its room, where
 /// it is, and the room a fight there is held in.
 ///
@@ -7738,6 +7753,10 @@ impl WorldActor {
                 .filter(|(far, _)| *far <= balance.rooms.reach)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
         });
+        if boss_kind.is_some_and(meld_proto::trials::buries) {
+            let beaten = inst.dungeons.get(&key).map(|d| beaten_on(d, floor, biome)).unwrap_or_default();
+            battle_ref.remember_the_beaten(beaten);
+        }
         if boss_kind == Some(meld_proto::bosses::HIDDEN) {
             let told = inst.dungeons.get(&key).and_then(|d| d.alive()?.told(|who| d.is_active(who)));
             if let Some(ty) = told {

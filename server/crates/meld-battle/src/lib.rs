@@ -21,6 +21,9 @@ use meld_proto::statuses::{BLOCKED, COURSES_TOKEN, FADING, GREEDY, HEAT_TOKEN, H
 use meld_proto::Id;
 
 mod again;
+mod burial;
+#[cfg(test)]
+mod burial_tests;
 mod fade;
 mod guardian;
 pub mod growth;
@@ -2650,6 +2653,7 @@ impl Battle {
             item: item_id.as_deref(),
             target,
         };
+        self.aims_at(target);
         let wakes = self.trial_wakes(i, &order).filter(|_| !scrambled);
         if wakes.is_some() {
             self.active_skill = None;
@@ -2720,6 +2724,7 @@ impl Battle {
         };
         self.active_skill = None;
         self.active_actor = None;
+        self.aims_at(None);
         // Prepend the upkeep effects so the client sees Regen/Barrier before the action.
         prepend_effects(&mut res, upkeep);
         self.trial_note_turn(i, (!scrambled).then_some(order), &mut res);
@@ -5833,6 +5838,10 @@ impl Battle {
             }
             roll -= w;
         }
+        if self.underground(actor_i) {
+            self.reset_gauge(actor_i);
+            return None;
+        }
         // The remaining weight band is the basic attack (also the flee check).
         self.resolve_monster_turn(actor_i)
     }
@@ -5929,7 +5938,8 @@ impl Battle {
     ) -> Resolution {
         let aim = aim.filter(|t| self.there_at(*t, self.tick_count));
         let ability = self.fighters[actor_i].abilities[idx].clone();
-        self.casts(true);
+        // Not whose turn it is: a wind-up lands on nobody's.
+        self.casts(self.trial.as_ref().is_some_and(|t| t.boss == actor_i));
         let mut effects = Vec::new();
         let mut let_through = Vec::new();
         for eff in &ability.effects {

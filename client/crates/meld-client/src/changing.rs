@@ -51,6 +51,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
     match look {
         Some("bone") => [Cue::StoneCrack, Cue::StoneShatter],
         Some("rain") => [Cue::Bubbles, Cue::Wave],
+        Some("wisp") => [Cue::CryptGrind, Cue::GraveMoan],
+        Some("clay") => [Cue::StoneSettle, Cue::StoneCrack],
         Some("smoke") => [Cue::ShadeTear, Cue::Howl],
         Some("ember") => [Cue::FireOut, Cue::Howl],
         Some("bare") => [Cue::PlatesLock, Cue::PlatesFall],

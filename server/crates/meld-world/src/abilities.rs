@@ -1570,4 +1570,13 @@ mod tests {
             );
         }
     }
+
+    /// One rides on an ordinary creature, and a sand shade runs when it is hurt.
+    #[test]
+    fn a_boss_never_runs() {
+        let b = meld_balance::Balance::load_default().unwrap();
+        for boss in meld_proto::bosses::keys() {
+            assert!(!crate::MonsterSpawn::dungeon_boss(&b, "b".into(), "desert", boss, 300, 7).flees, "{boss}");
+        }
+    }
 }

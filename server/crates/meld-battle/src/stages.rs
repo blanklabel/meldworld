@@ -20,6 +20,7 @@ pub(super) struct Stages {
     pub(super) roses: BTreeSet<usize>,
     pub(super) grief: sorrow::Grief,
     pub(super) storm: storm::Storm,
+    pub(super) graves: burial::Graves,
     pub(super) kept: kept::Kept,
     pub(super) choir: choir::Choir,
     pub(super) worm: worm::Worm,
@@ -29,7 +30,7 @@ pub(super) struct Stages {
 
 impl Stages {
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -46,6 +47,9 @@ impl Stages {
         let mut out = vec![format!("{}{n}", trials::STAGE_TOKEN)];
         if !self.grief.of.is_empty() {
             out.push(format!("{}{}", trials::GRIEF_TOKEN, self.grief.of.len()));
+        }
+        if !self.graves.stones.is_empty() {
+            out.push(format!("{}{}", trials::DEAD_TOKEN, self.graves.stones.len()));
         }
         out.extend(self.look().map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
         let rain = self.rain(tick);
