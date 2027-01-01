@@ -86,6 +86,11 @@ that mends it (`downpour.rs`).
 The Ashen Leviathan (`DG-198`) is drawn cold by `make_worm.py`, with a map of its rings under `maps/`, and
 the client lights and breaks them as the fight goes (`worm.rs`), so a new picture of it needs its map too.
 
+Termina (`DG-220`) is drawn by `make_termina_looks.py`, with her Lamp, Piston and Boiler under `bosses/termina/`.
+They are bodies like any other in the fight (`meld_battle::parts`) and `bolted.rs` lights, heats and darkens them.
+`MELD_WORDS=termina[2|3|4]` shows her moves. To watch the real fight under autoplay use
+`MELD_DELVE_FLOOR=d11:79,18`: with `d11:boss` autoplay walks away from her.
+
 ## The Rabbit Run
 
 **THE RABBIT RUN IS ONE FLOOR THAT TURNS INTO ANOTHER** (`DG-200`, `meld_dungeon_run::rabbit`). A rabbit
