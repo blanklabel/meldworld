@@ -4267,6 +4267,27 @@ reach_ticks = 35              # with its arm out
 lone_reach_ticks = 60
 reach_spares_ticks = 15       # a blow this late is let off
 reach_swipe = 0.10            # to whoever struck at the wrong time
+choristers = [1, 3, 3]        # beside the Choirmother, in each of her stages
+hush_ticks = 100              # a blow at one of them quiets it for this long...
+hush_all_ticks = 30           # ...and a blow at everybody quiets them all for this
+few_hush_mult = 1.8           # longer for a party of one or two
+saved_most = 3                # voices a hero can sing for her before a move is answered
+verse_ticks = 170             # from her breath to the last of it
+verse_hit = 0.06              # to all, if anybody is singing at the end of it...
+verse_per_voice = 0.08        # ...and for each voice
+cinders_most = 3              # beside the Pyrewarden, and each blow that feeds him throws off another
+cinder_hp_mult = 0.25         # of a body a boss calls
+fire_first_ticks = 80         # his fire burns the hero it is on after this...
+fire_ticks = 65               # ...and the next after this...
+lone_fire_ticks = 70          # ...or catches again on a hero alone
+fire_jumps = 4                # and then it is spent
+fire_burn = 0.14              # to whoever it is still on
+fire_returns = 0.10           # to one who struck him while holding it
+both_ticks = 210              # wearing all of it...
+both_blows = 3                # ...the burning hero's blows...
+both_others_ask = 2           # ...and this many more for each of anybody else's
+lone_both_blows = 2           # with fewer than three heroes, each out of a guard
+both_burn = 0.08              # to anybody else who strikes
 
 [boss_trials]
 acts_quicker = 1.7            # a boss with moves fills its bar this much quicker, so it attacks and casts around them...

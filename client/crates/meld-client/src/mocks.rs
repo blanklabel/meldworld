@@ -1475,6 +1475,12 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
         (Kind::Prey, true) => &[3.4, 6.4, 9.4],
         (Kind::Prey, false) => &[3.4, 6.4],
         (Kind::Reach, _) => &[4.2, 7.2, 9.7],
+        (Kind::Verse, true) => &[5.0, 7.5, 10.0],
+        (Kind::Passed, true) => &[3.4, 5.6, 7.8, 9.6],
+        (Kind::Passed, false) => &[3.4, 5.6],
+        (Kind::Both, true) => &[4.0, 7.0, 9.6],
+        (Kind::Both, false) => &[4.0],
+        (Kind::Verse, false) => &[6.0],
         (Kind::Signal | Kind::Feast, true) => &[3.0, 4.5, 6.0, 7.5],
         (Kind::Pod | Kind::Crawl, true) => &[4.0, 6.0, 8.0],
         (Kind::Crawl, false) => &[6.5],
@@ -1497,24 +1503,26 @@ fn words_script(row: &crate::boss_words::Row, at: f32, answered: bool) -> (f32, 
     let left = match row.kind {
         Kind::Breath => ((left * WORDS_WINDOW) % turned) / turned,
         Kind::Reach => if reaching(at) { 1.0 - ((at - 2.7) % 3.0) / 1.5 } else { 1.0 - ((at + 1.8) % 3.0) / 1.5 },
+        Kind::Passed => if at < 3.4 { 1.0 - at / 3.4 } else { 1.0 - ((at - 3.4) % 2.2) / 2.2 },
         Kind::Prey => if at < 3.4 { 1.0 - at / 3.4 } else { 1.0 - ((at - 3.4) % 3.0) / 3.0 },
         _ => left,
     };
     let progress = match (row.kind, answered, restraint) {
         (Kind::Shade | Kind::Chain, ..) => done / 2.0,
         (Kind::Wings, ..) => if done >= 2.0 { (done - 2.0) / 2.0 } else { done / 2.0 },
-        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Eyes | Kind::Prey | Kind::Reach, ..) => done / 3.0,
+        (Kind::Grave | Kind::Pod, true, _) | (Kind::Crawl | Kind::Eyes | Kind::Prey | Kind::Reach | Kind::Verse | Kind::Both, ..) => done / 3.0,
+        (Kind::Passed, ..) => done / 4.0,
         (Kind::Gather, ..) => done / 6.0,
         (Kind::Pod, false, _) => if (4.5..7.5).contains(&at) { 1.0 / 3.0 } else { 0.0 },
         (Kind::Signal | Kind::Feast, ..) => done / 4.0,
         (_, true, true) => 0.0,
         // Damage share rather than a blow count.
-        (Kind::Song | Kind::Jaw | Kind::Cog | Kind::Spore, true, _) => ((at - 3.0) / 6.5).clamp(0.0, 1.0),
-        (Kind::Song | Kind::Jaw | Kind::Cog | Kind::Spore, false, _) => ((at - 3.0) / 12.5).clamp(0.0, 0.4),
+        (Kind::Song | Kind::Duet | Kind::Jaw | Kind::Cog | Kind::Spore, true, _) => ((at - 3.0) / 6.5).clamp(0.0, 1.0),
+        (Kind::Song | Kind::Duet | Kind::Jaw | Kind::Cog | Kind::Spore, false, _) => ((at - 3.0) / 12.5).clamp(0.0, 0.4),
         (Kind::Breath, ..) if at >= turned => if answered { ((at - turned - 1.0) / 3.0).clamp(0.0, 0.9) } else { 0.2 },
         _ => done / 5.0,
     };
-    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Eyes | Kind::Prey | Kind::Reach);
+    let counted = matches!(row.kind, Kind::Pod | Kind::Signal | Kind::Feast | Kind::Crawl | Kind::Gather | Kind::Chain | Kind::Wings | Kind::Eyes | Kind::Prey | Kind::Reach | Kind::Verse | Kind::Passed | Kind::Both);
     let progress = if counted { progress } else { (progress * 10.0 + 1e-3).floor() / 10.0 };
     let verdict = if progress >= 1.0 && answered { 9.8 } else { WORDS_WINDOW };
     let phase = match (at >= verdict, answered) {
@@ -1722,6 +1730,9 @@ pub(crate) fn mock_boss_words(
     let summoned: &[(&str, &str)] = match row.kind {
         bw::Kind::Shade | bw::Kind::Prey => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE)],
         bw::Kind::Eyes => &[("shade_l", bw::SHADE), ("shade_r", bw::SHADE), ("shade_m", bw::SHADE)],
+        bw::Kind::Passed | bw::Kind::Both | bw::Kind::Fire => &[("scale_l", bw::CINDER), ("scale_r", bw::CINDER)],
+        bw::Kind::Song => &[("scale_r", bw::CHORISTER)],
+        bw::Kind::Duet | bw::Kind::Verse => &[("scale_l", bw::CHORISTER), ("scale_m", bw::CHORISTER), ("scale_r", bw::CHORISTER)],
         bw::Kind::Grave => &[("stone", bw::HEADSTONE)],
         bw::Kind::Cog => &[("stone", bw::COGWRIGHT)],
         bw::Kind::Pod => &[("scale_l", bw::POD), ("scale_m", bw::POD), ("scale_r", bw::POD)],
@@ -1765,6 +1776,7 @@ pub(crate) fn mock_boss_words(
     let pointed = match row.trial().watch {
         meld_proto::trials::Watch::Wavers if clock > WORDS_WINDOW * 0.4 => "h1".to_string(),
         meld_proto::trials::Watch::Volley => format!("h{}", (clock / 1.3) as usize % 4),
+        meld_proto::trials::Watch::Passed if clock > 3.4 => format!("h{}", ((clock - 3.4) / 2.2) as usize % 4),
         meld_proto::trials::Watch::Prey if clock > 4.9 => format!("h{}", ((clock - 4.9) / 3.0) as usize % 2 * 3 + 1),
         _ => hero.clone(),
     };
@@ -1806,6 +1818,10 @@ pub(crate) fn mock_boss_words(
             },
             bodies: summoned.iter().map(|(id, _)| id.to_string()).collect(),
             bare: if row.kind == bw::Kind::Eyes { Some(summoned[(at / 3.0) as usize * 2 % 3].0.to_string()) } else { None }.or_else(|| summoned.get((progress * 5.0) as usize * 2 % summoned.len().max(1)).filter(|_| row.kind == bw::Kind::Scale).map(|(id, _)| id.to_string())),
+            loud: match row.kind {
+                bw::Kind::Verse => summoned.iter().skip((progress * 3.0).round() as usize).map(|(id, _)| id.to_string()).collect(),
+                _ => vec![],
+            },
             guarded: guarding(row.kind, at, answered).iter().map(|k| if *k == 0 { hero.clone() } else { format!("h{k}") }).collect(),
             holding: match row.kind {
                 bw::Kind::Breath => at >= WORDS_WINDOW * 0.5,
@@ -1859,8 +1875,8 @@ pub(crate) fn mock_boss_words(
             }
             continue;
         }
-        if row.kind == bw::Kind::Pod {
-            let cut = (progress * 3.0).round() as usize > k;
+        if matches!(row.kind, bw::Kind::Pod | bw::Kind::Verse | bw::Kind::Duet | bw::Kind::Song) {
+            let cut = !matches!(row.kind, bw::Kind::Song | bw::Kind::Duet) && (progress * 3.0).round() as usize > k;
             let want = if cut { vec![] } else { vec![meld_proto::trials::BARE_TOKEN.to_string()] };
             if battle.combatants[c].statuses != want {
                 battle.combatants[c].statuses = want;

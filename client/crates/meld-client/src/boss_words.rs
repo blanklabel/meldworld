@@ -17,6 +17,8 @@ use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, P
 
 mod gloam;
 mod scrap;
+mod choir;
+mod cinders;
 mod little;
 mod major;
 mod sorrow;
@@ -53,6 +55,8 @@ pub(crate) struct WordsInput {
     pub(crate) bodies: Vec<String>,
     /// The body with its hide showing.
     pub(crate) bare: Option<String>,
+    /// Every body so marked: for the Choirmother, whoever is singing.
+    pub(crate) loud: Vec<String>,
     /// Both ends of a chain, each with whether it is taut and whether it has been pulled.
     pub(crate) tied: Vec<(String, bool, bool)>,
     /// Heroes standing in the guard the move reads.
@@ -102,6 +106,10 @@ pub(crate) enum Kind {
     Eyes = 30,
     Prey = 31,
     Reach = 32,
+    Duet = 33,
+    Verse = 34,
+    Passed = 35,
+    Both = 36,
 }
 
 impl Kind {
@@ -237,6 +245,30 @@ pub(crate) const ROWS: &[Row] = &[
         missed: Cue::SongSwell,
     },
     Row {
+        boss: "choirmother",
+        row: 1,
+        kind: Kind::Duet,
+        hold: 1.0,
+        opens: Cue::Song,
+        turns: None,
+        bed: Some(Cue::Song),
+        hit: None,
+        answered: Cue::SongFalter,
+        missed: Cue::SongSwell,
+    },
+    Row {
+        boss: "choirmother",
+        row: 2,
+        kind: Kind::Verse,
+        hold: 1.0,
+        opens: Cue::Hush,
+        turns: None,
+        bed: Some(Cue::Song),
+        hit: Some(Cue::SongFalter),
+        answered: Cue::Hush,
+        missed: Cue::SongSwell,
+    },
+    Row {
         boss: "pyrewarden",
         row: 0,
         kind: Kind::Fire,
@@ -259,6 +291,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::HushJolt),
         answered: Cue::HushLift,
         missed: Cue::HushSeal,
+    },
+    Row {
+        boss: "pyrewarden",
+        row: 1,
+        kind: Kind::Passed,
+        hold: 0.9,
+        opens: Cue::FireWhoosh,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: None,
+        answered: Cue::FireOut,
+        missed: Cue::FireBurst,
+    },
+    Row {
+        boss: "pyrewarden",
+        row: 2,
+        kind: Kind::Both,
+        hold: 0.9,
+        opens: Cue::FireBurst,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: Some(Cue::FireFlare),
+        answered: Cue::FireOut,
+        missed: Cue::FireBurst,
     },
     Row {
         boss: "sepulcher",
@@ -760,7 +816,11 @@ impl Show {
                 None => self.cut = Some(0.0),
                 Some(now) => {
                     if now.phase == Phase::Open && now.home > self.input.home {
-                        play(if self.row.kind == Kind::Reach { Cue::PlatesLock } else { Cue::SlimeHome });
+                        play(match self.row.kind {
+                            Kind::Reach => Cue::PlatesLock,
+                            Kind::Passed => Cue::FireBurst,
+                            _ => Cue::SlimeHome,
+                        });
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding && self.row.kind == Kind::Wings {
                         // Nobody is marked once they are open.
                         self.was = self.input.marked.clone();
@@ -797,7 +857,11 @@ impl Show {
                     }
                     if now.phase == Phase::Open && now.marked != self.input.marked && now.marked.is_some() && self.points_on() {
                         (self.was, self.swung) = (self.input.marked.clone(), 0.0);
-                        play(if self.row.kind == Kind::Prey { Cue::JawsStrain } else { Cue::ThornCreak });
+                        play(match self.row.kind {
+                            Kind::Prey => Cue::JawsStrain,
+                            Kind::Passed => Cue::FireFlare,
+                            _ => Cue::ThornCreak,
+                        });
                     }
                     self.input = now.clone();
                 }
@@ -851,7 +915,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Passed)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -917,6 +981,7 @@ struct Stage {
     tied: Vec<Spot>,
     bodies: Vec<Option<Spot>>,
     bare: Option<Spot>,
+    loud: Vec<Spot>,
     guarded: Vec<Spot>,
 }
 
@@ -1229,6 +1294,10 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Eyes => gloam::eyes(&scene, page),
         Kind::Prey => gloam::prey(&scene, page),
         Kind::Reach => scrap::reach(&scene, page),
+        Kind::Duet => choir::duet(&scene, page),
+        Kind::Verse => choir::verse(&scene, page),
+        Kind::Passed => cinders::passed(&scene, page),
+        Kind::Both => cinders::both(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2565,6 +2634,7 @@ pub(crate) fn drive_boss_words(
         tied: input.tied.iter().filter_map(|t| on_screen(&t.0).map(|t| t.0)).collect(),
         bodies: input.bodies.iter().map(|b| on_screen(b).map(|b| b.0)).collect(),
         bare: input.bare.as_deref().and_then(on_screen).map(|b| b.0),
+        loud: input.loud.iter().filter_map(|b| on_screen(b).map(|b| b.0)).collect(),
         guarded: input.guarded.iter().filter_map(|g| on_screen(g).map(|g| g.0)).collect(),
     };
     words.placed = Some((size, stage.boss.map(|b| b.at), stage.marked.map(|m| m.at)));
@@ -2595,6 +2665,8 @@ pub(crate) fn reset_boss_words(mut words: ResMut<BossWords>) {
 
 pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
+pub(crate) const CHORISTER: &str = "Chorister";
+pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
 pub(crate) const COGWRIGHT: &str = "Cogwright";
 pub(crate) const POD: &str = "Pod";
@@ -2617,6 +2689,8 @@ pub(crate) fn summoned_look(
         crate::allfather::SLIMELING => {
             Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }
+        CINDER => Some((crate::cinders::frames(&wa.server), Color::WHITE, crate::cinders::SIZE)),
+        CHORISTER => Some((crate::choir::frames(&wa.server), Color::WHITE, crate::choir::SIZE)),
         SHADE => Some((crate::gloam::shade_frames(&wa.server), Color::WHITE, crate::gloam::SHADE_SIZE)),
         _ => None,
     }
@@ -2711,6 +2785,7 @@ mod tests {
             tied: vec![at(0.42, 0.7, 0.07), at(0.62, 0.7, 0.07)],
             bodies: vec![Some(at(0.2, 0.25, 0.07)), Some(at(0.6, 0.25, 0.07))],
             bare: Some(at(0.6, 0.25, 0.07)),
+            loud: vec![at(0.2, 0.25, 0.07), at(0.6, 0.25, 0.07)],
             guarded: vec![at(0.62, 0.7, 0.07), at(0.4, 0.7, 0.07)],
         }
     }
