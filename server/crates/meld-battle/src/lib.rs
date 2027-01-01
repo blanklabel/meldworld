@@ -282,6 +282,8 @@ pub struct Fighter {
     pub innate_regen: i32,
     /// The tick [`Self::regen`] next sheds on; 0 when there is nothing to shed.
     regen_fades_at: u64,
+    /// A Mending Draught still working: the HP left in it, and the drips it has left to come in.
+    mending: (i32, i32),
     /// Evasion: a temporary dodge bonus added to `dodge` against physical attacks,
     /// decaying a fixed amount at the start of each of this fighter's turns. Granted
     /// by the Shifter's Flicker blink.
@@ -596,6 +598,7 @@ impl Fighter {
             regen: 0,
             innate_regen: 0,
             regen_fades_at: 0,
+            mending: (0, 0),
             evasion: 0.0,
             adrenaline: 0,
             adrenaline_max: 0,
@@ -756,8 +759,9 @@ impl Fighter {
         if self.barrier > 0 {
             v.push(format!("barrier:{}", self.barrier));
         }
-        if self.regen > 0 {
-            v.push(format!("regen:{}", self.regen));
+        let drip = self.regen + self.mending_drip();
+        if drip > 0 {
+            v.push(format!("regen:{drip}"));
         }
         if self.evasion > 0.0 {
             // Surfaced as a whole-percent dodge bonus for the client's status line.
@@ -866,6 +870,12 @@ impl Fighter {
         v
     }
 
+    /// What their Mending Draught gives at the next drip.
+    fn mending_drip(&self) -> i32 {
+        let (hp, drips) = self.mending;
+        if drips > 0 { (hp + drips - 1) / drips } else { 0 }
+    }
+
     /// Cheap, allocation-free signature of the fields `build_wire_statuses` reads
     /// that can change mid-battle (class/faction/attributes are fixed after setup,
     /// so they need not be hashed).
@@ -873,7 +883,7 @@ impl Fighter {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.barrier.hash(&mut h);
-        self.regen.hash(&mut h);
+        (self.regen + self.mending_drip()).hash(&mut h);
         self.atk_stacks.hash(&mut h);
         ((self.evasion * 100.0).round() as i64).hash(&mut h);
         self.adrenaline.hash(&mut h);
@@ -1300,7 +1310,8 @@ pub struct Battle {
     pack_rout_atk_mult: f64,
     pack_rout_flees: bool,
     consumable_barrier: i32,
-    consumable_regen: i32,
+    mending_share: f64,
+    mending_drips: i32,
     consumable_evasion_pct: i32,
     consumable_adrenaline: i32,
     consumable_potency_per_step: f64,
@@ -1724,7 +1735,8 @@ impl Battle {
             pack_rout_atk_mult: balance.encounters.pack_rout_atk_mult,
             pack_rout_flees: balance.encounters.pack_rout_flees,
             consumable_barrier: balance.consumable.barrier_plates,
-            consumable_regen: balance.consumable.regen_amount,
+            mending_share: balance.consumable.mending_share,
+            mending_drips: (balance.consumable.mending_ms / balance.battle.regen_every_ms.max(1)).max(1) as i32,
             consumable_evasion_pct: balance.consumable.evasion_pct,
             consumable_adrenaline: balance.consumable.adrenaline_amount,
             consumable_potency_per_step: balance.consumable.potency_per_step,
@@ -4967,6 +4979,17 @@ impl Battle {
         }]
     }
 
+    /// A Mending Draught: a set share of their max HP, spread evenly over its drips. Regen
+    /// fades in whole points, so a small hero would get half the share a big one does.
+    fn grant_mending(&mut self, i: usize, share: f64) -> Vec<ResolvedEffect> {
+        if !self.take_stack(i, Stack::Regen) {
+            return Vec::new();
+        }
+        self.fighters[i].mending = (self.fighters[i].mending.0 + self.scaled_to(i, share), self.mending_drips);
+        let drip = self.fighters[i].regen + self.fighters[i].mending_drip();
+        self.status_effect(i, "regen", drip)
+    }
+
     /// Whether `i` may take another stack of a lasting effect, and book it if so.
     /// Every stacking effect answers to the same ceiling, so "how many of these can I
     /// hold" is one number a player learns once rather than four they discover.
@@ -5434,9 +5457,7 @@ impl Battle {
             E::Cleanse => self.cure(target_i, meld_proto::statuses::Family::Mind),
             E::Panacea => self.cure(target_i, meld_proto::statuses::Family::All),
             E::Regen => {
-                let amount = ((self.consumable_regen as f64) * dose).round() as i32;
-                let max_hp = self.fighters[target_i].max_hp.max(1);
-                self.grant_regen(target_i, amount as f64 / max_hp as f64)
+                self.grant_mending(target_i, (self.mending_share * dose).min(1.0))
             }
             E::Evasion => {
                 let pct = ((self.consumable_evasion_pct as f64) * dose).round() as i32;
@@ -14001,7 +14022,7 @@ mod tests {
         let tonic = drink("bulwark_tonic");
         assert_eq!(tonic.barrier, b.consumable.barrier_plates);
         assert_eq!(tonic.hp, 20, "a tonic is not a heal");
-        assert_eq!(drink("mending_draught").regen, b.consumable.regen_amount);
+        assert_eq!(drink("mending_draught").mending.0, (100.0 * b.consumable.mending_share).round() as i32);
         let dust = drink("ghostdust");
         assert!((dust.evasion - b.consumable.evasion_pct as f64 / 100.0).abs() < 1e-9);
         let philtre = drink("fury_philtre");
@@ -14013,10 +14034,37 @@ mod tests {
         // MS-1's trophy line: the same effects, a bigger dose. A potion made from a
         // monster part has to out-do the herb version or nobody would render one.
         assert!(drink("scarab_ward").barrier > tonic.barrier);
-        assert!(drink("verdant_draught").regen > b.consumable.regen_amount);
+        assert!(drink("verdant_draught").mending.0 > drink("mending_draught").mending.0);
         assert!(drink("rimeglass_vial").evasion > dust.evasion);
         assert!(drink("cinderblood_philtre").adrenaline >= philtre.adrenaline);
         assert!(drink("ichor_salve").hp > salve.hp, "ichor should out-heal a salve");
+    }
+
+    #[test]
+    fn a_mending_draught_gives_a_small_hero_and_a_big_one_the_same_share() {
+        let b = balance();
+        for max_hp in [37, 40, 500, 1042] {
+            let mut hero = player("a", 0);
+            (hero.hp, hero.max_hp) = (1, max_hp);
+            let mut mob = monster("m1", 500, 0);
+            mob.speed_stat = 0;
+            let mut battle = Battle::new("b".into(), EncounterClass::Standard, vec![hero], vec![mob], &b, 42);
+            battle.skip_opening();
+            battle.fighters[0].speed_stat = 0;
+            let _ = battle.resolve_item(0, Some("mending_draught"), None, None);
+            let over = battle.regen_every * battle.mending_drips as u64;
+            for _ in 0..over / 2 {
+                battle.tick();
+            }
+            let half = battle.fighters[0].hp - 1;
+            for _ in 0..over {
+                battle.tick();
+            }
+            let due = (f64::from(max_hp) * b.consumable.mending_share).round() as i32;
+            assert_eq!(battle.fighters[0].hp - 1, due, "of {max_hp}");
+            assert!(half > due / 3 && half < due, "{half} of {due} half way");
+            assert_eq!(battle.fighters[0].regen_stacks, 0, "a finished one leaves room for another");
+        }
     }
 
     #[test]

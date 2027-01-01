@@ -196,10 +196,14 @@ impl Battle {
         let (now, fades_every) = (self.tick_count, self.regen_fades_every);
         let due = now % self.regen_every == 0;
         let f = &mut self.fighters[i];
-        if !f.alive || f.regen <= 0 {
+        if !f.alive || f.regen <= 0 && f.mending.1 <= 0 {
             return None;
         }
-        let drip = f.regen;
+        let sip = f.mending_drip();
+        let drip = f.regen + sip;
+        if due && f.mending.1 > 0 {
+            f.mending = (f.mending.0 - sip, f.mending.1 - 1);
+        }
         if f.regen <= f.innate_regen {
             f.regen_fades_at = 0;
         } else if f.regen_fades_at == 0 {
@@ -208,9 +212,9 @@ impl Battle {
             f.regen_fades_at = now + fades_every;
             let shed = (f64::from(f.regen) * self.regen_decay_fraction).round().max(1.0) as i32;
             f.regen = (f.regen - shed).max(f.innate_regen);
-            if f.regen <= f.innate_regen {
-                f.regen_stacks = 0;
-            }
+        }
+        if f.regen <= f.innate_regen && f.mending.1 <= 0 {
+            f.regen_stacks = 0;
         }
         let out_of_reach = f.fading().is_some_and(|(_, below)| below >= drip);
         if !due || out_of_reach || f.phased_until > now || f.fade.is_none() && f.hp >= f.max_hp {

@@ -102,7 +102,7 @@ pub(crate) fn mock_battle_setup(
     for (key, effect, hp_share) in [
         ("bloom_salve", "Heals 40% of max HP. Does not revive.", Some(0.4)),
         ("waking_salt", "Revives a fallen hero with 35% of max HP.", Some(0.35)),
-        ("mending_draught", "Heals 2 HP every 2s, fading: about 9 HP in all. Only in a fight.", None),
+        ("mending_draught", "Heals 50% of max HP over 30s. Only in a fight.", None),
     ] {
         roster.supplies.push(meld_proto::realtime::supplies::Supply { key: key.into(), effect: effect.into(), hp_share });
     }
