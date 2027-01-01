@@ -6,7 +6,7 @@ use meld_proto::affixes::plates;
 use meld_proto::consumables::{ConsumableDef, ConsumableEffect as E, CONSUMABLES};
 use meld_proto::realtime::supplies::Supply;
 
-use crate::ability_effects::{pct, trim};
+use crate::ability_effects::pct;
 
 pub fn supplies(balance: &Balance) -> Vec<Supply> {
     CONSUMABLES
@@ -26,17 +26,9 @@ pub fn hp_share(c: &ConsumableDef, balance: &Balance) -> Option<f64> {
     }
 }
 
-/// HP given back every drip, and in all before it has faded away.
-pub fn regen(c: &ConsumableDef, balance: &Balance) -> (i32, i32) {
-    let b = &balance.battle;
-    let each = (f64::from(balance.consumable.regen_amount) * balance.consumable.potency_mult(c.potency)).round() as i32;
-    let drips = (b.regen_fades_every_ms / b.regen_every_ms.max(1)).max(1) as i32;
-    let (mut left, mut total) = (each, 0);
-    while left > 0 {
-        total += left * drips;
-        left -= (f64::from(left) * b.regen_decay_fraction).round().max(1.0) as i32;
-    }
-    (each, total)
+/// The share of max HP a Mending Draught gives back before it is spent.
+pub fn mending(c: &ConsumableDef, balance: &Balance) -> f64 {
+    (balance.consumable.mending_share * balance.consumable.potency_mult(c.potency)).min(1.0)
 }
 
 pub fn effect_line(c: &ConsumableDef, balance: &Balance) -> String {
@@ -47,10 +39,7 @@ pub fn effect_line(c: &ConsumableDef, balance: &Balance) -> String {
     match c.effect {
         E::Heal | E::FullHeal => format!("Heals {}. Does not revive.", of_max(share)),
         E::Revive => format!("Revives a fallen hero with {}.", of_max(share)),
-        E::Regen => {
-            let (each, total) = regen(c, balance);
-            format!("Heals {each} HP every {}s, fading: about {total} HP in all. Only in a fight.", trim(b.regen_every_ms as f64 / 1000.0))
-        }
+        E::Regen => format!("Heals {} over {}s. Only in a fight.", of_max(mending(c, balance)), con.mending_ms / 1000),
         E::Barrier => {
             let n = (f64::from(con.barrier_plates) * dose).round().max(1.0) as i32;
             let n = n.min(i32::from(b.max_effect_stacks));
@@ -63,7 +52,7 @@ pub fn effect_line(c: &ConsumableDef, balance: &Balance) -> String {
         ),
         E::Adrenaline => format!(
             "+{} Adrenaline, out of {}. Hunters only, in a fight.",
-            (f64::from(con.adrenaline_amount) * dose).round(),
+            ((f64::from(con.adrenaline_amount) * dose).round() as i32).min(b.hunter_adrenaline_max),
             b.hunter_adrenaline_max,
         ),
         E::Cleanse => "Cures dread, confusion and frenzy. Heals nothing.".into(),

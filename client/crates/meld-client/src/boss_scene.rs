@@ -328,6 +328,75 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.02, 0.24, 0.13) * lost,
             ..plain
         },
+        Kind::Kneel => Look {
+            tint: Vec3::new(1.14, 0.94, 0.66),
+            saturation: 0.62,
+            dark: 0.90,
+            light: mix(0.82, 0.68, near),
+            spot: boss.lerp(middle, 0.35),
+            radius: mix(0.46, 0.38, near),
+            spared: 0.8,
+            flare: Vec3::new(0.24, 0.15, 0.03) * lost,
+            ..plain
+        },
+        Kind::Bowl => Look {
+            tint: Vec3::new(1.12, 0.76, 0.74),
+            saturation: 0.58,
+            dark: 0.90,
+            light: mix(0.80, 0.66, near),
+            spot: boss.lerp(middle, 0.5),
+            radius: mix(0.48, 0.40, near),
+            spared: 0.8,
+            flare: Vec3::new(0.24, 0.02, 0.03) * lost,
+            ..plain
+        },
+        Kind::Pole => Look {
+            tint: Vec3::new(0.90, 0.92, 1.12),
+            saturation: 0.66,
+            blur: 0.004 * lost,
+            dark: 0.88,
+            light: mix(0.82, 0.70, near),
+            spot: hero.lerp(middle, 0.4),
+            radius: mix(0.52, 0.44, near),
+            spared: 0.9,
+            flare: Vec3::new(0.20, 0.12, 0.26) * lost,
+            ..plain
+        },
+        Kind::Drowned => Look {
+            tint: Vec3::new(0.76, 0.98, 1.00),
+            saturation: mix(0.66, 0.50, near),
+            blur: 0.0025,
+            dark: 0.86,
+            light: mix(0.80, 0.66, near),
+            spot: hero.lerp(middle, 0.5),
+            radius: mix(0.52, 0.46, near),
+            spared: 0.85,
+            level: mix(0.99, 0.10, lost),
+            flare: Vec3::new(0.02, 0.12, 0.13) * lost,
+            ..plain
+        },
+        Kind::Sunk => Look {
+            tint: Vec3::new(0.50, 0.86, 1.06),
+            saturation: mix(0.74, 0.42, near),
+            blur: mix(0.0015, 0.0040, near),
+            dark: mix(0.70, 0.96, near),
+            light: mix(0.90, 0.68, near),
+            radius: mix(0.56, 0.42, near),
+            spared: 0.9,
+            flare: Vec3::new(0.01, 0.07, 0.11) * lost,
+            ..plain
+        },
+        Kind::Spike => Look {
+            tint: Vec3::new(1.14, 0.84, 0.70),
+            saturation: 0.58,
+            dark: 0.90,
+            light: mix(0.80, 0.68, near),
+            spot: boss.lerp(hero, 0.5),
+            radius: mix(0.50, 0.42, near),
+            spared: 0.85,
+            flare: Vec3::new(0.26, 0.10, 0.02) * lost,
+            ..plain
+        },
         Kind::Burrow => Look {
             tint: Vec3::new(1.06, 0.92, 0.72),
             saturation: 0.50,
