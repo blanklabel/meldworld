@@ -115,10 +115,16 @@ pub enum Watch {
     ColdStart,
     /// As `Signals`, lit twice over. A guard out of turn puts out only the half they are in.
     Express,
+    /// Something of hers in the named hero. Each bite they do not guard against feeds it, and so does
+    /// whatever anybody gives them. Fed enough, it opens over everybody.
+    Seed,
+    /// She is down, and everything lying there opens in turn ([`BARE_TOKEN`] on the next). Clear it all
+    /// and she stays down. She gets up on whatever opened.
+    Undying,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 35] = [
+    pub const ALL: [Watch; 37] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -154,6 +160,8 @@ impl Watch {
         Watch::Inhale,
         Watch::ColdStart,
         Watch::Express,
+        Watch::Seed,
+        Watch::Undying,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -194,6 +202,8 @@ impl Watch {
             Watch::Inhale => "inhale",
             Watch::ColdStart => "cold_start",
             Watch::Express => "express",
+            Watch::Seed => "seed",
+            Watch::Undying => "undying",
         }
     }
 
@@ -215,6 +225,7 @@ impl Watch {
                 | Watch::Prey
                 | Watch::Under
                 | Watch::Express
+                | Watch::Seed
         )
     }
 
@@ -239,7 +250,7 @@ impl Watch {
 
     /// Its bodies stand unhurt until it closes.
     pub fn bodies_are_proof(self) -> bool {
-        matches!(self, Watch::Bare | Watch::Pods | Watch::Among | Watch::ColdStart)
+        matches!(self, Watch::Bare | Watch::Pods | Watch::Among | Watch::ColdStart | Watch::Undying)
     }
 
     pub fn goes_home(self) -> bool {
@@ -311,7 +322,7 @@ pub struct Trial {
 impl Trial {
     /// That hero wears `trial_mark`.
     pub fn names_a_hero(&self) -> bool {
-        matches!(self.watch, Watch::Marked | Watch::Wake | Watch::Duet | Watch::Wavers | Watch::Hands | Watch::Wings | Watch::Prey | Watch::Passed | Watch::Both | Watch::Under)
+        matches!(self.watch, Watch::Marked | Watch::Wake | Watch::Duet | Watch::Wavers | Watch::Hands | Watch::Wings | Watch::Prey | Watch::Passed | Watch::Both | Watch::Under | Watch::Seed)
             || matches!(self.missed, Missed::HitsTheMarked | Missed::GripsTheMarked | Missed::CrushesTheMarked)
     }
 
@@ -377,6 +388,10 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "termina", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "termina", look: Some("stoked"), line: "She opens like the door of a furnace", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "termina", look: Some("cold"), line: "All stop", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "nestiph", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "nestiph", look: Some("budding"), line: "Something under the floor turns over", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "nestiph", look: Some("teeming"), line: "It is all still moving", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "nestiph", look: Some("blooming"), line: "All of her opens at once", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
@@ -460,6 +475,10 @@ pub fn bodies_of(boss: &str) -> Option<Bodies> {
 pub const GROWTH: &str = "Growth";
 pub const GRUB: &str = "Grub";
 pub const VATMOTHER: &str = "Vatmother";
+/// The body to go for where there are others.
+pub fn leads(name: Option<&str>) -> bool {
+    matches!(name, Some(COGWRIGHT | VATMOTHER))
+}
 /// `trial_seed:<percent>` on the hero who has it: how near it is to opening.
 pub const SEED_TOKEN: &str = "trial_seed:";
 /// A heal the seed drank.
@@ -994,7 +1013,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "nestiph",
-        opens: Opens::Every,
+        opens: Opens::Stage(1),
         mode: Mode::Acts,
         watch: Watch::Pods,
         shell: true,
@@ -1007,7 +1026,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "nestiph",
-        opens: Opens::AtInjured,
+        opens: Opens::Stage(2),
         mode: Mode::Acts,
         watch: Watch::Wake,
         shell: true,
@@ -1017,6 +1036,45 @@ pub const TRIALS: &[Trial] = &[
         tell: "Spores settle over {hero}",
         answered_text: "{hero} coughs up the last of it",
         missed_text: "It flowers in {hero}, and she is fed",
+    },
+    Trial {
+        boss: "nestiph",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Body,
+        shell: true,
+        missed: Missed::HealsTheBoss,
+        bodies: Some(Bodies { name: VATMOTHER, count: 1, acts: true }),
+        quick: false,
+        tell: "She never lets anything go to waste",
+        answered_text: "Nothing of hers gets up again",
+        missed_text: "She goes back down, and Nestiph is fed",
+    },
+    Trial {
+        boss: "nestiph",
+        opens: Opens::Stage(4),
+        mode: Mode::Acts,
+        watch: Watch::Seed,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        quick: false,
+        tell: "Something of mine, in {hero}",
+        answered_text: "It withers in {hero} for want of anything",
+        missed_text: "It was fed, and it opens",
+    },
+    Trial {
+        boss: "nestiph",
+        opens: Opens::Stage(4),
+        mode: Mode::Acts,
+        watch: Watch::Undying,
+        shell: true,
+        missed: Missed::StartsOnWhatIsLeft,
+        bodies: None,
+        quick: false,
+        tell: "There. Was that so hard?",
+        answered_text: "Nothing is left to hold her up",
+        missed_text: "She comes up out of what was left",
     },
     Trial {
         boss: "slake",
@@ -1228,6 +1286,8 @@ pub enum Answer {
     HoldFire,
     /// Defend, or an item that is not thrown. Even a Psyker's Hold is heard.
     Hush,
+    /// Anything but to give the hero wearing [`MARK_TOKEN`] health.
+    LeaveThem,
     Free,
 }
 
@@ -1280,6 +1340,9 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::ColdStart => Answer::HoldFire,
         Watch::Express if marked => Answer::Defend,
         Watch::Express => Answer::Free,
+        Watch::Seed if marked => Answer::Defend,
+        Watch::Seed => Answer::LeaveThem,
+        Watch::Undying => Answer::StrikeTheBare,
         Watch::Brace if marked => Answer::Defend,
         Watch::Brace => Answer::Strike,
         Watch::Bare | Watch::Pods => Answer::StrikeTheBare,
@@ -1317,7 +1380,7 @@ mod tests {
                 Prey | Passed => (false, false, true),
                 Timing | Feed | Echo | Wings | Among | Burrows | Reach | Both | Inhale | ColdStart => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals | Express => (true, true, false),
-                Under | Wake | Duet | Verse | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted => (false, false, false),
+                Under | Wake | Duet | Verse | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted | Seed | Undying => (false, false, false),
             };
             assert!(!w.bars(Tell::Jaws), "{w:?}");
             assert_eq!(w.bars(Tell::Plates), plates, "{w:?}");

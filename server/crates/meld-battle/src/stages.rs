@@ -25,13 +25,34 @@ pub(super) struct Stages {
     pub(super) choir: choir::Choir,
     pub(super) worm: worm::Worm,
     pub(super) works: parts::Works,
+    pub(super) garden: sprouts::Garden,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
 
 impl Stages {
+    /// Three stages have lines of their own. More than that are spaced evenly.
+    fn ends(&self) -> Option<f64> {
+        let n = self.all.len();
+        if n == 3 {
+            return self.tune.ends_at.get(self.at).copied();
+        }
+        (self.at + 1 < n).then(|| 1.0 - (self.at + 1) as f64 / (n + 1) as f64)
+    }
+
+    fn holds(&self) -> Option<f64> {
+        if self.all.len() == 3 {
+            return self.tune.holds_at.get(self.at).copied();
+        }
+        Some(self.ends()? - self.tune.holds_below)
+    }
+
+    pub(super) fn is_last(&self) -> bool {
+        self.at + 1 >= self.all.len()
+    }
+
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -63,7 +84,7 @@ impl Stages {
         if tick < self.turning_until {
             out.push(trials::TURNING_TOKEN.to_string());
         } else if self.at + 1 < self.all.len() {
-            let near = self.tune.ends_at.get(self.at).is_some_and(|line| health <= line + self.tune.shows_within);
+            let near = self.ends().is_some_and(|line| health <= line + self.tune.shows_within);
             if near || self.moves >= self.tune.ends_after_moves {
                 out.push(trials::SHOWING_TOKEN.to_string());
             }
@@ -150,9 +171,11 @@ impl Battle {
     pub(super) fn hold_the_stage(&mut self) {
         let Some(t) = self.trial.as_ref() else { return };
         let last = t.stages.at + 1 >= t.stages.all.len();
-        let share = t.stages.tune.holds_at.get(t.stages.at).copied().filter(|_| !last).unwrap_or(0.0);
-        let f = &mut self.fighters[t.boss];
-        f.holds_at = (f64::from(f.max_hp) * share).ceil() as i32;
+        let share = t.stages.holds().filter(|_| !last).unwrap_or(0.0);
+        let least = i32::from(last && self.will_not_stay_down());
+        let boss = t.boss;
+        let f = &mut self.fighters[boss];
+        f.holds_at = ((f64::from(f.max_hp) * share).ceil() as i32).max(least);
     }
 
     /// A boss put on a skittish creature would run before its last stage was over.
@@ -179,7 +202,7 @@ impl Battle {
             return;
         }
         let left = f64::from(f.hp) / f64::from(f.max_hp.max(1));
-        let worn_down = s.tune.ends_at.get(s.at).is_some_and(|line| left <= *line);
+        let worn_down = s.ends().is_some_and(|line| left <= line);
         // A hard-hitting party would otherwise never see a stage's later moves.
         let owes = s.moves < trials::trials_of(&f.boss_kind).filter(|m| m.opens == trials::Opens::Stage(s.at as u8 + 1)).count();
         if s.moves < s.tune.ends_after_moves && (owes || !worn_down) && !self.at_its_least(boss) {

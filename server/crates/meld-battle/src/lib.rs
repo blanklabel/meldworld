@@ -38,6 +38,9 @@ mod scrap;
 mod choir;
 mod cinders;
 mod parts;
+mod sprouts;
+#[cfg(test)]
+mod sprouts_tests;
 #[cfg(test)]
 mod parts_tests;
 mod worm;
@@ -5468,6 +5471,9 @@ impl Battle {
     /// Heal the actor by `raw` (min 1), capped at max HP; report the actual gain. It saves
     /// someone fading.
     fn apply_heal(&mut self, actor_i: usize, raw: i32) -> Vec<ResolvedEffect> {
+        if let Some(drunk) = self.the_seed_drinks(actor_i, raw) {
+            return drunk;
+        }
         // CARE TAKES THE WHEEL BACK: a frenzy ends when someone tends to you — so a mender
         // answers a berserk ally rather than the party racing to out-damage them. The Regen
         // drip does not (`Battle::mend`), or a party holding Regen is simply immune to it.
@@ -5759,6 +5765,7 @@ impl Battle {
         self.picks_one_up(actor_i);
         self.grows_hotter(actor_i);
         self.bolts_another_on(actor_i);
+        self.a_grub_hatches(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }

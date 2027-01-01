@@ -1038,6 +1038,7 @@ fn answer_trial(me: &session::Comb, party: &[&session::Comb], foes: &[&session::
         Some(Answer::StrikeTheTaken) => blow_at(party, MARK_TOKEN),
         Some(Answer::StrikeTheBare) if strikes => blow_at(foes, BARE_TOKEN),
         Some(Answer::HoldFire) if strikes => Order::Defend,
+        Some(Answer::LeaveThem) if !strikes => Order::Attack,
         Some(Answer::Hush) if !matches!(order, Order::Drink { .. }) => Order::Defend,
         _ => order,
     }

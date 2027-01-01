@@ -209,7 +209,7 @@ pub(crate) fn rehearsed(battle: &BattleData, hero: &str, right: bool) -> Option<
         (Answer::StrikeTheBody, true) => wearing(SUMMONED_TOKEN).and_then(at),
         (Answer::StrikeTheBare, true) => wearing(BARE_TOKEN).and_then(at),
         (Answer::StrikeTheTaken, true) => at(crate::battle::taken_ally(battle, hero)?.to_string()),
-        (Answer::Strike | Answer::Free, true) => strike(),
+        (Answer::Strike | Answer::Free | Answer::LeaveThem, true) => strike(),
         (Answer::Defend | Answer::HoldFire | Answer::Hush, true) => guard,
         (_, false) if matches!(asks, Answer::Strike | Answer::StrikeTheBody) => guard,
         (_, false) => strike(),

@@ -299,6 +299,7 @@ pub struct Forms {
 /// A fight in several stages (DG-197).
 #[derive(Debug, Clone, Deserialize)]
 pub struct BossStages {
+    pub holds_below: f64,
     pub ends_at: Vec<f64>,
     pub holds_at: Vec<f64>,
     pub ends_after_moves: usize,
@@ -436,6 +437,30 @@ pub struct BossStages {
     pub cold_vent: f64,
     pub start_heal: f64,
     pub express_ticks: u64,
+    pub growth_hp_mult: f64,
+    pub growths_most: usize,
+    pub grub_every_turns: u32,
+    pub grubs_most: usize,
+    pub grub_hp_mult: f64,
+    pub vatmother_hp_mult: f64,
+    pub vat_ticks: u64,
+    pub vat_grubs_most: usize,
+    pub vat_window_ticks: u64,
+    pub lone_vat_window_ticks: u64,
+    pub seed_first_ticks: u64,
+    pub seed_every_ticks: u64,
+    pub seed_bites: u32,
+    pub seed_hit: f64,
+    pub seed_hit_guarded: f64,
+    pub seed_roots: f64,
+    pub seed_drinks: f64,
+    pub undying_least: usize,
+    pub lone_undying_least: usize,
+    pub undying_first_ticks: u64,
+    pub undying_every_ticks: u64,
+    pub lone_undying_first_ticks: u64,
+    pub lone_undying_every_ticks: u64,
+    pub rise_heal: f64,
 }
 
 /// Every hit is a share of the hero's max HP.

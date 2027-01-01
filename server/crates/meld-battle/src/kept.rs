@@ -31,7 +31,7 @@ impl Battle {
             Some(Built::Shades) => self.kept().len(),
             Some(Built::Plates) => self.plates_worn(),
             Some(Built::Voices) => self.voices(),
-            Some(Built::Cinders | Built::Parts) => self.kept().len(),
+            Some(Built::Cinders | Built::Parts | Built::Growth) => self.kept().len(),
             Some(Built::Heat) => self.heat(),
             None => 0,
         }

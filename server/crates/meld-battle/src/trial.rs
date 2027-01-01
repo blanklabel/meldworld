@@ -229,7 +229,7 @@ impl Battle {
         self.opened().map(|o| o.row)
     }
 
-    fn opened(&self) -> Option<&Open> {
+    pub(super) fn opened(&self) -> Option<&Open> {
         self.trial.as_ref()?.open.as_ref()
     }
 
@@ -241,7 +241,7 @@ impl Battle {
     /// The boss lying open, whose gauge stands still.
     pub(super) fn trial_cracked(&self) -> Option<usize> {
         let t = self.trial.as_ref()?;
-        let still = self.tick_count < t.cracked_until || self.tick_count < t.stages.turning_until || self.hangs() || self.stands_dark();
+        let still = self.tick_count < t.cracked_until || self.tick_count < t.stages.turning_until || self.hangs() || self.stands_dark() || self.is_down();
         still.then_some(t.boss)
     }
 
@@ -391,6 +391,8 @@ impl Battle {
             self.quiet_the_choir(i, order);
             let burst = self.heats_the_boiler(i, order);
             res.effects.extend(burst);
+            let cut = self.cuts_a_growth(i, order);
+            res.effects.extend(cut);
         }
         let guards = order.as_ref().is_some_and(|o| o.action == BattleActionKind::Defend);
         let Some(t) = self.trial.as_mut() else { return };
@@ -425,6 +427,7 @@ impl Battle {
             Watch::Signals | Watch::Express if guards && mark == Some(i) => 1.0,
             Watch::Signals if guards => -self.opened().map_or(0.0, |o| o.done),
             Watch::Express if guards => self.opened().map_or(0.0, |o| -(o.done % (o.need / 2.0).max(1.0))),
+            Watch::Seed | Watch::Undying => 0.0,
             Watch::ColdStart if body.is_some_and(|b| self.struck_a_part(b)) => 1.0,
             Watch::ColdStart => {
                 hurts = body.and(self.trial.as_ref()).map_or(0.0, |t| t.stages.tune.cold_shock);
@@ -686,6 +689,9 @@ impl Battle {
     /// From the last stage the boss has reached.
     fn trial_due(&self, boss: usize) -> Option<&'static Trial> {
         let t = self.trial.as_ref().filter(|t| t.boss == boss)?;
+        if t.open.is_none() && self.will_not_stay_down() && self.at_its_least(boss) {
+            return t.rows.iter().find(|r| r.watch == Watch::Undying).copied();
+        }
         let condition = self.fighters[boss].condition();
         if t.open.is_some()
             || self.tick_count < t.next_at.max(t.stages.turning_until)
@@ -695,7 +701,7 @@ impl Battle {
             return None;
         }
         if let Some((n, gone)) = t.stages.now() {
-            let rows: Vec<_> = t.rows.iter().filter(|r| r.opens == Opens::Stage(n)).copied().collect();
+            let rows: Vec<_> = t.rows.iter().filter(|r| r.opens == Opens::Stage(n) && r.watch != Watch::Undying).copied().collect();
             return rows.get(gone % rows.len().max(1)).copied().filter(|r| !self.is_dark_for(r));
         }
         let stage = if condition >= Some(Condition::Injured) && t.rows.iter().any(|r| r.opens == Opens::AtInjured) {
@@ -751,12 +757,18 @@ impl Battle {
                 if b.name == trials::COGWRIGHT {
                     self.he_sets_to_work();
                     self.summon(boss, b, &f)
+                } else if b.name == trials::VATMOTHER {
+                    self.brings_the_vatmother(boss)
+                } else if self.builds() == Some(trials::Built::Growth) {
+                    self.summon(boss, b, &f)
                 } else { self.gather(boss, b, &f) }
             }
             _ => Vec::new(),
         };
         let (bodies, current) = if row.watch == Watch::ColdStart { self.goes_cold(boss, able.len()) } else { (bodies, Default::default()) };
-        let bare = if matches!(row.watch, Watch::Bare | Watch::Among) { self.one_of(&bodies) } else { None };
+        let bodies = if row.watch == Watch::Undying { self.all_of_it_flowers(able.len()) } else { bodies };
+        self.plants_a_seed();
+        let bare = if matches!(row.watch, Watch::Bare | Watch::Among) { self.one_of(&bodies) } else { bodies.first().copied().filter(|_| row.watch == Watch::Undying) };
         let heroes = able.len() as f64;
         let bodies_called = bodies.len();
         let window = match row.watch {
@@ -774,6 +786,9 @@ impl Battle {
             Watch::Express => t_stages.express_ticks,
             Watch::ColdStart => t_stages.cold_first_ticks + t_stages.lone_spark_ticks,
             Watch::Pods => tune.pods_window_ticks,
+            Watch::Seed => t_stages.seed_first_ticks + t_stages.seed_every_ticks * u64::from(t_stages.seed_bites),
+            Watch::Undying => self.the_last_opens_at().map_or(0, |at| at - self.tick_count) + 1,
+            Watch::Body if row.bodies.is_some_and(|b| b.name == trials::VATMOTHER) => if able.len() == 1 { t_stages.lone_vat_window_ticks } else { t_stages.vat_window_ticks },
             Watch::Feed => tune.feed_window_ticks,
             Watch::Echo => tune.echo_window_ticks,
             Watch::Homeward => {
@@ -824,6 +839,8 @@ impl Battle {
                     Watch::Prey => t_stages.bite_first_ticks,
                     Watch::Reach => t_stages.reach_first_ticks,
                     Watch::ColdStart => t_stages.cold_first_ticks,
+                    Watch::Body if self.builds() == Some(trials::Built::Growth) => t_stages.vat_ticks,
+                    Watch::Seed => t_stages.seed_first_ticks,
                     Watch::Body => t_stages.mend_ticks,
                     _ => tune.fold_ticks,
                 },
@@ -842,7 +859,7 @@ impl Battle {
                 Watch::Timing => (heroes * tune.crack_blows_per_hero).ceil(),
                 Watch::Signals | Watch::Express => lights.len() as f64,
                 Watch::ColdStart => current.blows_wanted(),
-                Watch::Pods => bodies_called as f64,
+                Watch::Pods | Watch::Undying => bodies_called as f64,
                 Watch::Volley => hands.shots.len() as f64,
                 Watch::Chained => Battle::chain_needs(&tie.ends, boss, &t_stages),
                 Watch::Wings => t_stages.heart_blows as f64,
@@ -1012,6 +1029,10 @@ impl Battle {
         self.mind_the_lamp();
         self.the_cogwright_mends(events);
         self.the_current_runs(events);
+        self.what_died_sprouts();
+        self.nothing_goes_to_waste(events);
+        self.the_seed_bites(events);
+        self.they_open_in_turn(events);
         self.the_choir_breathes_in();
         self.come_home(events);
         self.move_the_finger(events);
@@ -1030,6 +1051,7 @@ impl Battle {
         self.hold_the_stage();
         self.open_the_stage();
         self.turn_the_stage(events);
+        self.she_falls(events);
         let Some(t) = self.trial.as_ref() else { return };
         let boss = t.boss;
         let Some(o) = t.open.as_ref() else { return };
@@ -1042,7 +1064,9 @@ impl Battle {
         let spent = row.watch == Watch::Volley && o.hands.shots.is_empty();
         let burrows = row.watch == Watch::Burrows;
         let (dug, driven_out) = if burrows { self.dug_out(o) } else { (false, false) };
-        let over = gorged || none_left || spent || dug || o.hunt.over || o.reach.over(&t.stages.tune) || o.fire.over(&t.stages.tune) || o.dive.over || self.she_starts(o) || self.tick_count >= o.ends_at;
+        let (withered, opens) = self.the_seed_is_done();
+        let (clear, something_opened) = self.the_floor_is_clear();
+        let over = gorged || none_left || spent || dug || o.hunt.over || o.reach.over(&t.stages.tune) || o.fire.over(&t.stages.tune) || o.dive.over || self.she_starts(o) || withered || opens || clear || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
@@ -1075,6 +1099,8 @@ impl Battle {
             Watch::Guards => o.done >= o.need.min(standing),
             Watch::Signals | Watch::Express => o.done >= o.need,
             Watch::ColdStart => self.kept().is_empty(),
+            Watch::Seed => withered,
+            Watch::Undying => clear && !something_opened,
             Watch::Wavers => {
                 let held = o.heroes > 1 && o.mark.is_some_and(|m| t.stance.contains(&m));
                 o.done >= o.need || (o.hands.moved && held)
@@ -1098,7 +1124,7 @@ impl Battle {
             }
         };
         let void = !self.fighters[boss].alive
-            || self.at_its_least(boss)
+            || (self.at_its_least(boss) && row.watch != Watch::Undying)
             || self.is_dark_for(row)
             || self.a_hand_is_lost(o)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
@@ -1133,12 +1159,21 @@ impl Battle {
             (false, _) => {
                 let kept = self.kept();
                 let mut falls = if self.builds().is_none() { o.bodies.clone() } else if answered && !self.choir() { kept } else { Vec::new() };
-                if row.bodies.is_some_and(|b| b.name == trials::COGWRIGHT) {
+                if row.bodies.is_some_and(|b| b.name == trials::COGWRIGHT) || self.builds() == Some(trials::Built::Growth) {
                     falls.extend(&o.bodies);
                 }
                 self.bodies_fall(&falls)
             }
         };
+        self.leaves_lying(&o, answered || void);
+        if answered && row.watch == Watch::Undying {
+            let mut effects = vec![self.trial_effect(boss, "trial_answered")];
+            effects.extend(fallen);
+            effects.extend(self.dies_of_it(boss));
+            events.push(Event::Resolved(self.trial_words(boss, Some(row.answered_text.to_string()), effects)));
+            self.check_terminal(events);
+            return;
+        }
         let as_ever = fights_as_he_always_did(&self.fighters[boss].boss_kind);
         let res = if answered && self.fighters[boss].alive {
             self.reset_gauge(boss);
@@ -1293,7 +1328,7 @@ impl Battle {
             }
             Missed::PaidOnTheWay => Vec::new(),
             Missed::StartsOnWhatIsLeft => {
-                let raw = self.scaled_to(boss, self.comes_back_with());
+                let raw = self.scaled_to(boss, if o.row.watch == Watch::Undying { self.rises_with() } else { self.comes_back_with() });
                 self.apply_heal(boss, raw)
             }
             Missed::EachHandPays => self.plant_roses(o),
@@ -1331,6 +1366,8 @@ impl Battle {
         let mut effects = self.bodies_fall(&bodies);
         if self.trial.as_ref().is_some_and(|t| t.boss == boss) {
             effects.extend(self.close_the_graves());
+            let grubs = self.hatched();
+            effects.extend(self.bodies_fall(&grubs));
         }
         effects
     }
@@ -1406,6 +1443,9 @@ impl Battle {
         if let Some((boiler, heat)) = self.boiler_heat().filter(|(_, n)| *n > 0) {
             wanted.entry(boiler).or_default().push(format!("{}{heat}", trials::HEAT_TOKEN));
         }
+        if let Some((hero, fed)) = self.seed_worn() {
+            wanted.entry(hero).or_default().push(format!("{}{fed}", trials::SEED_TOKEN));
+        }
         for voice in self.singing() {
             wanted.entry(voice).or_default().push(trials::BARE_TOKEN.to_string());
         }
@@ -1449,6 +1489,8 @@ impl Battle {
                 Watch::Both => Some((to_go(o.done, self.both_wants(o)).0, None)),
                 Watch::Under => None,
                 Watch::ColdStart => Some((to_go(o.done, need).0, None)),
+                Watch::Seed => None,
+                Watch::Undying => Some((self.kept().len() as f64 / need.max(1.0), None)),
                 Watch::Inhale => Some((to_go(o.done, o.need + f64::from(o.offended())).0, None)),
                 Watch::Reach => Some(to_go((o.reach.won + o.reach.lost) as f64, t.stages.tune.reaches as f64)),
                 Watch::Plates | Watch::Patched => {
@@ -1512,6 +1554,8 @@ impl Battle {
                 Watch::Passed => (o.fire.from, o.fire.at),
                 Watch::Under => (o.dive.from, o.turns_at),
                 Watch::ColdStart => (o.current.from, o.turns_at),
+                Watch::Seed => (o.turns_at.saturating_sub(t.stages.tune.seed_every_ticks).max(o.began_at), o.turns_at),
+                Watch::Undying => self.next_opens().unwrap_or((o.began_at, o.ends_at)),
                 Watch::Inhale if o.draw.full => (o.draw.from, o.ends_at),
                 Watch::Inhale => (o.began_at, o.ends_at),
                 Watch::Reach if turned => (o.reach.from, o.reach.out_until),
@@ -1917,8 +1961,8 @@ pub(super) mod tests {
     #[test]
     fn a_hero_the_spores_take_strikes_a_friend_until_one_wakes_them() {
         let b = balance();
-        let mut battle = wounded("nestiph", party(2), &b);
-        battle.tick();
+        let mut battle = brought_to(facing("nestiph", party(2), &b), 0.7, "2");
+        opens(&mut battle, Watch::Wake);
         assert!(battle.open_trial().is_some_and(|t| t.turns_the_taken()));
         let taken = marked(&battle).unwrap();
         let friend = if taken == "h0" { "h1" } else { "h0" };

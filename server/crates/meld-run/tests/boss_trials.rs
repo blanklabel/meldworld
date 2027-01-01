@@ -324,7 +324,11 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
     let share = |c: &Combatant| f64::from(c.hp) / f64::from(c.max_hp.max(1));
     let guard: Orders = (BattleActionKind::Defend, None, None, None);
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
-    let worst = up.iter().min_by(|a, b| share(a).total_cmp(&share(b))).expect("somebody is up");
+    let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
+    let given_up = |c: &Combatant| {
+        play != Play::Ignores && asked == Some(Answer::LeaveThem) && c.statuses.iter().any(|s| s == trials::MARK_TOKEN)
+    };
+    let worst = up.iter().min_by(|a, b| (given_up(a), share(a)).partial_cmp(&(given_up(b), share(b))).unwrap()).expect("somebody is up");
     let dreaded = up.iter().find(|c| c.statuses.iter().any(|s| s == "dread"));
     if dreaded.is_some() && h.class == "resonant" && skills::is_unlocked("sanctuary", h.level) {
         return (BattleActionKind::Skill, Some("sanctuary".into()), None, None);
@@ -343,10 +347,8 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
         .filter(|c| c.hp > 0 && c.monster_kind.as_deref() != Some("Chorister"))
         .min_by_key(|c| c.hp)
         .map_or(boss, |c| &c.combatant_id);
-    // Her parts are weaker than he is, and he is the one to stop.
-    let mender = foes.iter().find(|c| c.hp > 0 && c.monster_kind.as_deref() == Some(trials::COGWRIGHT));
+    let mender = foes.iter().find(|c| c.hp > 0 && trials::leads(c.monster_kind.as_deref()));
     let weakest = mender.map_or(weakest, |c| &c.combatant_id);
-    let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
     let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
     let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;
     let play = if play == Play::Delays { Play::Answers } else { play };
