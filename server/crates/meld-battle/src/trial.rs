@@ -1489,7 +1489,7 @@ impl Battle {
                 Watch::Both => Some((to_go(o.done, self.both_wants(o)).0, None)),
                 Watch::Under => None,
                 Watch::ColdStart => Some((to_go(o.done, need).0, None)),
-                Watch::Seed => None,
+                Watch::Seed => Some((1.0 - f64::from(self.seed_worn().map_or(0, |(_, fed)| fed)) / 100.0, None)),
                 Watch::Undying => Some((self.kept().len() as f64 / need.max(1.0), None)),
                 Watch::Inhale => Some((to_go(o.done, o.need + f64::from(o.offended())).0, None)),
                 Watch::Reach => Some(to_go((o.reach.won + o.reach.lost) as f64, t.stages.tune.reaches as f64)),

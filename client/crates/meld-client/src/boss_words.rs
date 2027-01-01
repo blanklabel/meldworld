@@ -22,6 +22,7 @@ mod choir;
 mod cinders;
 mod worm;
 mod engine;
+mod garden;
 mod little;
 mod major;
 mod sorrow;
@@ -122,6 +123,9 @@ pub(crate) enum Kind {
     Both = 36,
     Under = 37,
     Cold = 45,
+    Vat = 46,
+    Seed = 47,
+    Undying = 48,
 }
 
 impl Kind {
@@ -600,6 +604,42 @@ pub(crate) const ROWS: &[Row] = &[
         hold: 1.0,
         opens: Cue::SporeBloom,
         turns: Some(Cue::SporeBloom),
+        bed: None,
+        hit: Some(Cue::PodWither),
+        answered: Cue::PodWither,
+        missed: Cue::SporeBloom,
+    },
+    Row {
+        boss: "nestiph",
+        row: 2,
+        kind: Kind::Vat,
+        hold: 1.0,
+        opens: Cue::SporeBloom,
+        turns: Some(Cue::PodSplit),
+        bed: None,
+        hit: Some(Cue::PodWither),
+        answered: Cue::PodWither,
+        missed: Cue::PodSplit,
+    },
+    Row {
+        boss: "nestiph",
+        row: 3,
+        kind: Kind::Seed,
+        hold: 1.0,
+        opens: Cue::PodSplit,
+        turns: Some(Cue::SporeBloom),
+        bed: None,
+        hit: None,
+        answered: Cue::PodWither,
+        missed: Cue::SporeBloom,
+    },
+    Row {
+        boss: "nestiph",
+        row: 4,
+        kind: Kind::Undying,
+        hold: 1.6,
+        opens: Cue::SporeBloom,
+        turns: Some(Cue::PodSplit),
         bed: None,
         hit: Some(Cue::PodWither),
         answered: Cue::PodWither,
@@ -1399,6 +1439,9 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Both => cinders::both(&scene, page),
         Kind::Under => worm::under(&scene, page),
         Kind::Cold => engine::cold(&scene, page),
+        Kind::Vat => garden::vat(&scene, page),
+        Kind::Seed => garden::seed(&scene, page),
+        Kind::Undying => garden::undying(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2770,7 +2813,7 @@ pub(crate) const SHADE: &str = "Shade";
 pub(crate) const CHORISTER: &str = "Chorister";
 pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
-pub(crate) use meld_proto::trials::COGWRIGHT;
+pub(crate) use meld_proto::trials::{COGWRIGHT, GROWTH, GRUB, VATMOTHER};
 pub(crate) const POD: &str = "Pod";
 /// Seconds; the length of the grinding cue.
 const RISE: f32 = 1.9;
@@ -2788,6 +2831,9 @@ pub(crate) fn summoned_look(
         SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
+        VATMOTHER => Some((wa.boss_frames("vatmother")?, Color::WHITE, 1.15)),
+        GROWTH => Some((crate::sprouting::frames(&wa.server, id), Color::WHITE, 1.1)),
+        GRUB => Some((wa.creature_frames("rot_grub", crate::world_render::Rank::Alone, None)?, Color::WHITE, 0.7)),
         crate::allfather::SLIMELING => {
             Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }

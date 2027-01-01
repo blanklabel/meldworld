@@ -41,6 +41,7 @@ mod builder;
 mod burial; // DG-213: the Sepulcher's ghosts and graves
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod bolted;
+mod sprouting;
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
 mod boss_moves;
@@ -1320,7 +1321,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
-                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct, cinders::burn, bolted::run),
+                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct, cinders::burn, bolted::run, sprouting::run),
                 (burial::light_the_graves, burial::tie_the_ghosts, burial::go_to_ground),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,

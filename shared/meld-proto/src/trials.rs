@@ -1060,7 +1060,7 @@ pub const TRIALS: &[Trial] = &[
         bodies: None,
         quick: false,
         tell: "Something of mine, in {hero}",
-        answered_text: "It withers in {hero} for want of anything",
+        answered_text: "It dries up in {hero}",
         missed_text: "It was fed, and it opens",
     },
     Trial {

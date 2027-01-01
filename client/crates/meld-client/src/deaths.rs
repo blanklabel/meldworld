@@ -304,6 +304,8 @@ const KINDS: &[(&str, &Death)] = &[
     // What bosses call up (`boss_words::summoned_look`).
     ("headstone", &CRUMBLE),
     ("lamp", &SHATTER),
+    ("growth", &PETALS),
+    ("grub", &BURST),
     ("piston", &SCRAP),
     ("pod", &PETALS),
     ("scale", &SHATTER),
