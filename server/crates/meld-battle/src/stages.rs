@@ -29,6 +29,7 @@ pub(super) struct Stages {
     pub(super) worm: worm::Worm,
     pub(super) works: parts::Works,
     pub(super) garden: sprouts::Garden,
+    pub(super) table: table::Table,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
@@ -55,7 +56,7 @@ impl Stages {
     }
 
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), table: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
