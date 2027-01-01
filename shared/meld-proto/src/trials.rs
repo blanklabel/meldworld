@@ -1529,7 +1529,7 @@ pub const TRIALS: &[Trial] = &[
         bodies: None,
         quick: false,
         tell: "Again, and always again",
-        answered_text: "The circle does not close",
+        answered_text: "The circle is left open",
         missed_text: "Round it comes, as before",
     },
     Trial {

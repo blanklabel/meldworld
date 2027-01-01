@@ -64,6 +64,8 @@ const KIND_UNDYING: f32 = 48.0;
 const KIND_DISHES: f32 = 49.0;
 const KIND_MIMIC:  f32 = 50.0;
 const KIND_BILL:   f32 = 51.0;
+const KIND_LATE:   f32 = 52.0;
+const KIND_ROUND:  f32 = 53.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -276,6 +278,19 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(vec3<f32>(1.15, 1.02, 0.76) * (1.0 + slope * 0.3), ink, v);
         s.rgb = mix(s.rgb, vec3<f32>(2.0, 0.22, 0.18), w);
         s.rim = mix(vec3<f32>(0.14, 0.06, 0.03), vec3<f32>(0.55, 0.42, 0.28), v);
+    } else if (kind == KIND_LATE) {
+        let level = v * 1.1 - 0.05 + sin(p.x * 9.0) * 0.025;
+        let full = smoothstep(level - 0.02, level + 0.02, in.at.y);
+        let sand = mix(vec3<f32>(1.80, 1.28, 0.52), vec3<f32>(1.05, 0.62, 0.20), smoothstep(0.1, 1.0, in.at.y)) * (0.75 + grain * 0.6);
+        let glass = vec3<f32>(0.34, 0.42, 0.54) * (1.0 + slope * 1.1);
+        s.rgb = mix(glass, sand, full) + vec3<f32>(1.1, 0.8, 0.35) * (1.0 - smoothstep(0.0, 0.05, abs(in.at.y - level))) * v;
+        s.rgb = mix(s.rgb, vec3<f32>(1.15, 0.72, 0.28) * (0.6 + grain * 0.9), w);
+        s.rim = vec3<f32>(0.11, 0.06, 0.03);
+    } else if (kind == KIND_ROUND) {
+        let face = mix(vec3<f32>(0.62, 0.78, 1.30), vec3<f32>(1.75, 1.30, 0.56), v);
+        s.rgb = face * (0.78 + 0.5 * smoothstep(0.75, 0.15, in.at.y)) * (1.0 + slope * 0.8) * (1.0 + in.tag.w * 0.6);
+        s.rgb = mix(s.rgb, vec3<f32>(0.60, 0.95, 2.1), w);
+        s.rim = mix(vec3<f32>(0.03, 0.05, 0.16), vec3<f32>(0.16, 0.08, 0.02), v);
     } else if (kind == KIND_VAT) {
         let bark = mix(vec3<f32>(1.02, 0.86, 0.52), vec3<f32>(0.56, 0.72, 0.24), smoothstep(0.40, 0.85, in.at.y + grain * 0.3));
         s.rgb = mix(bark, vec3<f32>(0.40, 0.27, 0.20) * (0.7 + grain * 0.6), v) * (1.0 + slope * 0.6);
