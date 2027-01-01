@@ -37,7 +37,7 @@ a cheap bottle that cured everything would make every affliction a non-event. Ev
 must belong to a family (`every_affliction_belongs_to_a_family`) or nothing can lift it.
 
 **A revive has to be REACHABLE.** The only one in the game was the Resonant's level-255
-capstone, so a party that lost a hero at level 20 had nothing but a rare Waking Salt drop.
+capstone, so a party that lost a hero at level 20 had nothing but a rare Soul Urn drop.
 The Resonant's **Revitalize** (50) raises one fallen ally and the Keeper's **Terra's Gift** (50)
 raises them all — both through `raise_fallen`, which resets the gauge so you come back at the
 END of the queue rather than with a free turn. A party row that can raise is the only kind whose

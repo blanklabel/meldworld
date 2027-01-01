@@ -61,6 +61,13 @@ The world's own sprite is used where there is one; the item sheet covers everyth
 item needs a cell in `make_menu_art.py`, and a test fails until it has one. Keep words to a name, a
 number and one short sentence: the picture says what it is.
 
+**AN ITEM'S REAL EFFECT COMES FROM THE SERVER** (`UX-50`, `meld_run::item_effects`). Its `description`
+is flavor and must not be the only thing a player is shown: a counter row made with
+`CounterRow::item` gets the numbers by itself, and anything else asks `PartyRoster::supply_lines`. A new
+`ConsumableEffect` needs a line there, and `items_are_what_they_say` uses every item in a real fight to
+check it. The Soul Urn's key is still `waking_salt`, because saved accounts hold it.
+`MELD_BATTLE=items` shows the item page of a fight.
+
 **THE MENUS, WHEEL, RINGS AND ORDER ICONS EACH WEAR A STYLE** (`UX-33`, `meld_proto::styles`),
 earned as an unlock, kept on the account, and picked on the menu's **Look** page
 ([`wardrobe.rs`](../../client/crates/meld-client/src/wardrobe.rs)). A style only changes how things look:

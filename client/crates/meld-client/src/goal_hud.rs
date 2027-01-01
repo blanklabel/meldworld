@@ -34,7 +34,7 @@ pub(crate) struct PartyStripRoot;
 /// What the goal line is chosen from.
 pub(crate) struct GoalFacts<'a> {
     pub heroes: &'a [HeroLine],
-    /// Waking Salts the party is carrying.
+    /// Soul Urns the party is carrying.
     pub salts: i32,
     /// This dive's loot.
     pub found: &'a [GearLine],
@@ -104,7 +104,7 @@ pub(crate) fn floor_goal_lines(g: &FloorGoal) -> Vec<String> {
 pub(crate) fn goal_line(f: &GoalFacts) -> Option<String> {
     if f.salts > 0 {
         if let Some(h) = f.heroes.iter().find(|h| h.hp <= 0) {
-            return Some(format!("Get {} back up with a Waking Salt", h.name));
+            return Some(format!("Get {} back up with a Soul Urn", h.name));
         }
     }
     if let Some((item, hero)) = unworn_upgrade(f.heroes, f.found, f.vault) {
@@ -815,7 +815,7 @@ mod tests {
         let party = [hero("Mara", "hunter", 3, 0, 40), hero("Corin", "hunter", 2, 0, 0)];
         assert!(goal_line(&facts(&party)).unwrap().starts_with("Push"));
         let salted = GoalFacts { salts: 1, ..facts(&party) };
-        assert_eq!(goal_line(&salted).unwrap(), "Get Corin back up with a Waking Salt");
+        assert_eq!(goal_line(&salted).unwrap(), "Get Corin back up with a Soul Urn");
     }
 
     #[test]

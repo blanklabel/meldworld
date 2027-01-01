@@ -63,6 +63,7 @@ pub(crate) fn draw(
     view: &CounterView,
     pick: &CounterPick,
     scrolled: ScrollPosition,
+    roster: &crate::PartyRoster,
     wa: Option<&WorldAssets>,
 ) {
     let on = focus(view, pick);
@@ -86,7 +87,7 @@ pub(crate) fn draw(
         });
         window.spawn(glass::column(glass::COL_DETAIL)).with_children(|hand| {
             match on {
-                Some(i) => in_hand(hand, &view.rows[i], pick.qty.max(1), wa),
+                Some(i) => in_hand(hand, &view.rows[i], pick.qty.max(1), roster, wa),
                 None if view.rows.is_empty() => {}
                 None => slip(hand, &view.detail),
             }
@@ -336,8 +337,16 @@ pub(crate) fn slip(hand: &mut ChildSpawnerCommands, lines: &[String]) {
     });
 }
 
+/// What an item really does, and what that comes to for each hero.
+pub(crate) fn does(col: &mut ChildSpawnerCommands, kind: &str, roster: &crate::PartyRoster) {
+    for (i, line) in roster.supply_lines(kind).into_iter().enumerate() {
+        let (size, ink) = if i == 0 { (16.0, glass::GOOD) } else { (14.0, glass::TEXT) };
+        col.spawn((glass::text(line, size, ink), TextLayout::justify(Justify::Center)));
+    }
+}
+
 /// The thing being looked at, and the one button that acts on it.
-fn in_hand(hand: &mut ChildSpawnerCommands, r: &CounterRow, qty: i32, wa: Option<&WorldAssets>) {
+fn in_hand(hand: &mut ChildSpawnerCommands, r: &CounterRow, qty: i32, roster: &crate::PartyRoster, wa: Option<&WorldAssets>) {
     let centre = || Node {
         width: Val::Percent(100.0),
         align_items: AlignItems::Center,
@@ -364,6 +373,9 @@ fn in_hand(hand: &mut ChildSpawnerCommands, r: &CounterRow, qty: i32, wa: Option
         hand.spawn((glass::text(r.name.clone(), 20.0, glass::TITLE), TextLayout::justify(Justify::Center)));
         if !r.sub.is_empty() {
             hand.spawn((glass::text(r.sub.clone(), 14.0, glass::GOOD), TextLayout::justify(Justify::Center)));
+        }
+        if let Some(kind) = r.supply {
+            does(hand, kind, roster);
         }
         slip(hand, &r.describe);
         for (kind, have, need) in &r.needs {

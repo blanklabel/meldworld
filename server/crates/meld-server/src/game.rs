@@ -22,7 +22,7 @@ use meld_proto::common::{Combatant, ItemStack, LootGear, Position};
 use meld_proto::enums::*;
 use meld_proto::realtime::{
     battle as wb, chat as wc, lobby as wl, look as wk, tactics as tk, movement as wm, onboarding as wo, run as wr,
-    session as ws, world as ww, Message,
+    session as ws, supplies as wsu, world as ww, Message,
 };
 use meld_proto::styles::Wearing;
 use meld_proto::RawEnvelope;
@@ -13612,6 +13612,8 @@ impl GameState {
     async fn flush_hero_loads(&mut self) {
         let loads: Vec<String> = std::mem::take(&mut self.pending_hero_load);
         for pid in loads {
+            let known = wsu::Known { supplies: meld_run::item_effects::supplies(&self.balance) };
+            self.dispatch(vec![out_msg(&pid, &known)]);
             if let Ok(uid) = Uuid::parse_str(&pid) {
                 if let Ok(names) = self.db.get_hero_names(uid).await {
                     if !names.is_empty() {
@@ -17374,7 +17376,7 @@ impl WorldActor {
                     leveled.push(pid.clone());
                     level_ups.push((pid.clone(), *before, now));
                     // A level-up tops up the LIVING and raises nobody: the dead
-                    // come back on a Waking Salt, not on someone else's good
+                    // come back on a Soul Urn, not on someone else's good
                     // fortune. (`hero_hp` at 0 is a fallen hero.)
                     if let (Some(classes), Some(hps)) =
                         (inst.party_classes.get(pid).cloned(), inst.hero_hp.get_mut(pid))
@@ -17622,7 +17624,7 @@ impl WorldActor {
                         ));
                     }
                     // The world also sprinkles the two progression consumables: an
-                    // Insight Mote (XP you choose who to spend on) and a Waking Salt
+                    // Insight Mote (XP you choose who to spend on) and a Soul Urn
                     // (the only way a fallen hero stands back up, now that a level-up
                     // raises nobody). Separate rolls off separate seeds so one lucky
                     // number cannot hand out both.
@@ -21268,6 +21270,18 @@ mod sharding_tests {
         let sent = std::iter::from_fn(|| rxs[0].try_recv().ok()).find(|m| m.contains(tk::Kept::TYPE)).expect("never told");
         let raw: serde_json::Value = serde_json::from_str(&sent).unwrap();
         assert_eq!(serde_json::from_value::<PartyTactics>(raw["payload"]["tactics"].clone()).unwrap(), want);
+    }
+
+    #[tokio::test]
+    async fn a_player_is_told_what_every_item_does_as_they_connect() {
+        let (mut g, mut rxs, ids) = router(1).await;
+        g.pending_hero_load.push(ids[0].clone());
+        g.flush_hero_loads().await;
+        let sent = std::iter::from_fn(|| rxs[0].try_recv().ok()).find(|m| m.contains(wsu::Known::TYPE)).expect("never told");
+        let raw: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        let known: wsu::Known = serde_json::from_value(raw["payload"].clone()).unwrap();
+        assert_eq!(known.supplies, meld_run::item_effects::supplies(&g.balance));
+        assert_eq!(known.supplies.len(), meld_proto::consumables::CONSUMABLES.len());
     }
 
     #[tokio::test]
