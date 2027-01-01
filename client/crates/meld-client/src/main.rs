@@ -43,6 +43,7 @@ mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
 mod boss_moves;
+mod boss_reads;
 mod boss_scene;
 mod stray; // DG-87: the crack a slime goes through, and the one that follows you home
 mod allfather; // DG-87: the shapes he piles himself into, and the slimes on their way home
@@ -1178,6 +1179,7 @@ fn main() {
                 despawn::<battle_radial::CommandWheelDisc>,
                 despawn::<tactics_panel::TacticsPanelRoot>,
                 despawn::<HitFxRoot>,
+                (despawn::<boss_reads::BossRead>, despawn::<overworld::PlateSign>),
                 despawn::<BattleActor>,
                 (despawn::<StatusIconLayer>, despawn::<status_row::BadgeSign>, status_row::forget_status_rows, arena_turn::forget),
                 (despawn::<BattleIntroRoot>, despawn::<guide::FightLessonRoot>),
@@ -1252,6 +1254,7 @@ fn main() {
                         .after(battle_camera)
                         .after(sync_battle_actors)
                         .before(render_hit_fx),
+                    (boss_reads::show_boss_reads, read_a_plate).chain().after(battle_camera).after(sync_battle_actors),
                     update_condition_rims,
                     // The fight's own results screen — drawn here, over the battle
                     // it belongs to, and it is what returns you to the overworld.
@@ -2231,6 +2234,8 @@ struct BattleData {
     watched_ids: Vec<String>,
     monster_combatant: Option<String>,
     combatants: Vec<CombatantView>,
+    /// What a Hunter reads off each boss here, by combatant (UX-49).
+    profiles: HashMap<String, meld_client::net::Sensed>,
     /// Heroes whose ATB gauge is full and who therefore own a turn right now.
     ///
     /// ⚠️ **A MIRROR OF THE SERVER'S GAUGE, not a latch.** It is seeded by `battle.turn_ready`
