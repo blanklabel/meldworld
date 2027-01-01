@@ -118,7 +118,7 @@ impl Battle {
     /// Added to every blow of a boss that gets stronger as it dies. Nothing takes it away but health.
     pub(super) fn dying_power(&self, boss: usize) -> f64 {
         let f = &self.fighters[boss];
-        if self.active_actor != Some(boss) || !trials::stronger_as_it_dies(&f.boss_kind) {
+        if !self.strikes(boss) || !trials::stronger_as_it_dies(&f.boss_kind) {
             return 1.0;
         }
         let Some(tune) = self.trial.as_ref().map(|t| &t.stages.tune) else { return 1.0 };

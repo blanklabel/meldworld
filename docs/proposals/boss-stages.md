@@ -73,8 +73,10 @@ before it.
    a move; one hero alone, or four of any class, can; nothing asked of a hero who cannot act; a boss
    never shrinks for a short party.
 6. **A boss keeps fighting through its own move** (Don, 2026-12-30): it strikes, casts and winds up as it
-   always does while the move is open. Nothing stops it but the breath between stages. Today's channelled
-   moves leave a boss only its plain blows; each loses that as its fight is rebuilt.
+   always does while the move is open. Nothing stops it but the breath between stages. Every boss
+   with moves fills its bar `[boss_trials] acts_quicker` as fast, keeps `opens_charged` of it as a move
+   opens, and does `acts_softer` of its damage with each blow of its own, wind-ups among them. A missed
+   move costs what it did.
 7. Abilities that open at half health and at a tenth stay as they are. Stages are about moves.
 8. No blow or minion can hold a boss still. No minion may hold a hero for more than two of that
    hero's turns.
