@@ -96,7 +96,7 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **weepingcolossus**, second stage | `Chained`: each of the two tied heroes strikes while the other guards | Acts | yes | 28% to both |
 | **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
-| **miredrowned**, second stage | `Holds`: a held hero guards; whoever is free kills what holds the others | Acts | no | 45% to each hero still held with no guard up |
+| **miredrowned**, second stage | `Holds`: a held hero guards; whoever is free kills what holds the others | Acts | no | 35% to each hero still held with no guard up |
 | **miredrowned**, third stage | `Sinks`: guard until you reach the bottom, then strike | Acts | no | 30% to all |
 | **ashenleviathan** | `Bare`: strike the one bare ring of three | Acts | yes | 11% to all |
 | **ashenleviathan**, second stage | `Under`: whoever it stops under guards | Acts | yes | 24% to that hero, 8% if guarding |
