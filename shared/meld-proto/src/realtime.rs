@@ -732,6 +732,25 @@ pub mod battle {
         pub hp: i32,
         pub statuses: Vec<String>,
     }
+    /// S2C: what each boss still standing is weak to, worst first, and strong against, strongest
+    /// first, as it is this moment (UX-49). Only a player with a Hunter is sent it, when they come
+    /// into the fight and each time it changes.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct BossProfiles {
+        pub battle_id: Id,
+        pub bosses: Vec<BossProfile>,
+    }
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct BossProfile {
+        pub combatant_id: Id,
+        pub weak: Vec<DamageType>,
+        pub resist: Vec<DamageType>,
+        pub immune: Vec<DamageType>,
+        pub heals: Vec<DamageType>,
+    }
+    impl Message for BossProfiles {
+        const TYPE: &'static str = "battle.boss_profiles";
+    }
     impl Message for GaugeUpdate {
         const TYPE: &'static str = "battle.gauge_update";
     }
