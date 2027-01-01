@@ -44,10 +44,15 @@ impl Battle {
         }
     }
 
-    pub(super) fn water_drains(&mut self) {
-        if let Some(t) = self.trial.as_mut() {
-            t.stages.water = Water { rises_at: self.tick_count + t.stages.tune.water_rise_ticks, ..Default::default() };
+    /// It takes its poison with it.
+    pub(super) fn water_drains(&mut self) -> Vec<ResolvedEffect> {
+        let Some(t) = self.trial.as_mut() else { return Vec::new() };
+        t.stages.water = Water { rises_at: self.tick_count + t.stages.tune.water_rise_ticks, ..Default::default() };
+        if !trials::floods(&self.fighters[t.boss].boss_kind) {
+            return Vec::new();
         }
+        let heroes: Vec<usize> = (0..self.fighters.len()).filter(|i| self.fighters[*i].kind == CombatantKind::Player).collect();
+        heroes.into_iter().flat_map(|h| self.shake_off(h, &["poison"])).collect()
     }
 
     /// It rises by itself. Everybody standing in a guard sends it down.

@@ -136,6 +136,21 @@ fn whoever_guards_is_let_go_and_that_answers_and_drains_the_mire() {
 }
 
 #[test]
+fn the_water_takes_its_poison_with_it_as_it_falls_but_only_for_an_answer() {
+    for answers in [true, false] {
+        let mut battle = grabbed(4);
+        let sick = at(&battle, "h0");
+        let forever = battle.tick_count + 9_999;
+        battle.fighters[sick].timed_statuses.extend([("poison".to_string(), forever), ("marked".to_string(), forever)]);
+        for (_, hero) in holding(&battle).into_iter().filter(|_| answers) {
+            guards(&mut battle, &hero);
+        }
+        wait(&mut battle, |b| b.open_trial().is_none());
+        assert_eq!((battle.has(sick, "poison"), battle.has(sick, "marked")), (!answers, true));
+    }
+}
+
+#[test]
 fn whoever_does_not_is_drained_and_then_pulled_under() {
     let mut battle = grabbed(4);
     let (_, hero) = holding(&battle).remove(0);

@@ -24,17 +24,18 @@ Once the move is worked out, nothing new is asked and nobody is in danger.
 
 **As built**, before and after, 80 fights a row (`delve_sim::plan`: four parties at their floor's
 levels and gear). *Learns* ignores each move the first time it meets it.
+The rows before are from before DG-217 made every boss act 1.7 times as often; the rows in stages are from after it.
 
 | Boss | | Answers | Learns | Ignores |
 |---|---|---|---|---|
 | Sepulcher, floor 6 | before | 80 won, 0:49 | 78 won, 1:00 | 54 won |
-| | in stages | 78 won, 1:21 | 44 won, 2:25 | 0 won |
+| | in stages | 79 won, 1:31 | 61 won, 2:41 | 0 won |
 | Hollow Bishop, floor 6 | before | 80 won, 0:59 | 80 won, 1:02 | 51 won |
-| | in stages | 80 won, 1:31 | 53 won, 1:50 | 6 won |
+| | in stages | 80 won, 1:40 | 72 won, 1:51 | 8 won |
 | Ironmaw, floor 8 | before | 80 won, 0:32 | 80 won, 0:42 | 71 won |
-| | in stages | 80 won, 1:03 | 48 won, 1:23 | 24 won |
+| | in stages | 80 won, 1:01 | 53 won, 1:35 | 18 won |
 | Mire Drowned, floor 8 | before | 76 of 77, 0:43 | 72 of 76, 0:39 | 69 of 75 |
-| | in two stages | 71 of 77, 0:58 | 32 of 76, 1:00 | 20 of 75 |
+| | in two stages | 64 of 77, 1:02 | 37 of 76, 0:56 | 23 of 75 |
 
 ## The shape of every fight
 

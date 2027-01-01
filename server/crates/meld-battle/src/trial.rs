@@ -1086,7 +1086,7 @@ impl Battle {
             let mut effects = vec![self.trial_effect(boss, "trial_answered")];
             effects.extend(fallen);
             effects.extend(self.all_falls_out());
-            self.water_drains();
+            effects.extend(self.water_drains());
             let line = trials::fill(row.answered_text, &self.name_of(o.mark));
             Some(self.trial_words(boss, Some(line), effects))
         } else if void {
