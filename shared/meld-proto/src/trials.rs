@@ -14,7 +14,8 @@ pub enum Opens {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    /// Plain blows and nothing else until it closes (DG-116).
+    /// Drawn as a wind-up, with a clock. The garden's Briar Lord has only his plain blows until
+    /// it closes (DG-116).
     Channel,
     /// It fights on with everything it has.
     Acts,
