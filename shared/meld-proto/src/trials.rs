@@ -1271,7 +1271,7 @@ pub const TRIALS: &[Trial] = &[
         bodies: None,
         quick: false,
         tell: "Spores settle over {hero}",
-        answered_text: "{hero} coughs up the last of it",
+        answered_text: "The last of it is coughed up",
         missed_text: "It flowers in {hero}, and she is fed",
     },
     Trial {
@@ -1349,8 +1349,8 @@ pub const TRIALS: &[Trial] = &[
         bodies: None,
         quick: false,
         tell: "A chair is drawn out for {hero}",
-        answered_text: "{hero} leaves the plate full",
-        missed_text: "{hero} stays for every course",
+        answered_text: "The plate goes back full",
+        missed_text: "Another course, and another",
     },
     Trial {
         boss: "slake",
@@ -1632,7 +1632,6 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Mimic if shown_on(boss) == Some(PLATE) => Answer::Strike,
         Watch::Mimic => Answer::Defend,
         Watch::Bill if bill_on(hero) == 0 => Answer::Strike,
-        Watch::Bill if guarded => Answer::HoldFire,
         Watch::Bill => Answer::Defend,
         Watch::Brace if marked => Answer::Defend,
         Watch::Brace => Answer::Strike,

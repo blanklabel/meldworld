@@ -96,6 +96,17 @@ fn a_dish_is_as_good_as_it_looks_and_goes_on_the_bill() {
 }
 
 #[test]
+fn a_table_cleared_because_they_all_went_down_is_no_answer() {
+    let mut battle = in_him(4, 0.8, "2", Watch::Dishes);
+    for k in 0..4 {
+        let i = at(&battle, &format!("h{k}"));
+        battle.fighters[i].alive = false;
+    }
+    let events = battle.tick();
+    assert_eq!(said(&events, "trial_answered"), 0);
+}
+
+#[test]
 fn what_is_sent_back_by_everybody_leaves_him_open() {
     for n in [1usize, 4] {
         let mut battle = in_him(n, 0.8, "2", Watch::Dishes);
@@ -227,7 +238,8 @@ fn billed(n: usize, had: &[(&str, u32)]) -> Battle {
     battle.trial.as_mut().unwrap().open = None;
     for (h, n) in had {
         let i = at(&battle, h);
-        battle.trial.as_mut().unwrap().stages.table.charge(i, *n);
+        let table = &mut battle.trial.as_mut().unwrap().stages.table;
+        if *n == 0 { table.declines(i) } else { table.charge(i, *n) }
     }
     let mut battle = brought_to(battle, 0.3, "5");
     opens(&mut battle, Watch::Bill);
@@ -236,7 +248,7 @@ fn billed(n: usize, had: &[(&str, u32)]) -> Battle {
 
 #[test]
 fn he_strikes_once_for_everything_they_had_and_a_guard_pays_for_it() {
-    let mut battle = billed(4, &[("h0", 3), ("h1", 1)]);
+    let mut battle = billed(4, &[("h0", 3), ("h1", 1), ("h2", 0), ("h3", 0)]);
     let before: Vec<i32> = (0..4).map(|k| hp(&battle, &format!("h{k}"))).collect();
     defend(&mut battle, "h0");
     let events = wait(&mut battle, |b| b.open_trial().is_none());
@@ -250,8 +262,25 @@ fn he_strikes_once_for_everything_they_had_and_a_guard_pays_for_it() {
 }
 
 #[test]
+fn a_bill_nobody_lives_to_pay_is_not_answered() {
+    let mut battle = billed(2, &[("h0", 2), ("h1", 0)]);
+    let i = at(&battle, "h0");
+    battle.fighters[i].alive = false;
+    let events = wait(&mut battle, |b| b.open_trial().is_none());
+    assert_eq!(said(&events, "trial_answered"), 0);
+}
+
+#[test]
+fn whoever_sent_nothing_back_pays_for_their_seat() {
+    let mut battle = billed(4, &[("h0", 0), ("h1", 2)]);
+    assert_eq!([0, 1, 2, 3].map(|k| bill(&battle, &format!("h{k}"))), [0, 2, 1, 1]);
+    let events = wait(&mut battle, |b| b.open_trial().is_none());
+    assert_eq!(said(&events, "trial_answered"), 0);
+}
+
+#[test]
 fn he_has_nothing_to_say_to_a_party_that_took_nothing_but_only_once() {
-    let mut battle = billed(4, &[]);
+    let mut battle = billed(4, &[("h0", 0), ("h1", 0), ("h2", 0), ("h3", 0)]);
     let events = wait(&mut battle, |b| b.open_trial().is_none());
     assert_eq!(said(&events, "trial_answered"), 1);
     wait(&mut battle, |b| b.open_trial().is_some());

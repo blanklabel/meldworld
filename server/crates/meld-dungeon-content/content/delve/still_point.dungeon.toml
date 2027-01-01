@@ -390,8 +390,8 @@ attack_percent = 50
 [boss.B3]
 sprite = "slake"
 on_enter_spawn = true
-hp_percent = 140
-attack_percent = 160
+hp_percent = 72
+attack_percent = 140
 
 [boss.B4]
 sprite = "ometus"

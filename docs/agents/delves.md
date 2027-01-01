@@ -94,6 +94,13 @@ They are bodies like any other in the fight (`meld_battle::parts`) and `bolted.r
 Nestiph (`DG-221`) is drawn by `make_nestiph_looks.py`, with what sprouts beside her under `bosses/nestiph/`
 (`meld_battle::sprouts`, `sprouting.rs`). `MELD_WORDS=nestiph[2|3|4|5]` shows her moves.
 
+Slake (`DG-222`) is drawn by `make_slake_looks.py`, with his dishes and the bill under `bosses/slake/`
+(`meld_battle::table`, `dining.rs`). `MELD_WORDS=slake[2|3|4|5]` shows his moves. Velvetmaw is a boss of
+her own as well, so a body of that name is not always his.
+
+**A move nobody is left to answer is not answered.** Bodies and bills are cleared when a hero goes down, so a
+rule that asks only whether anything is left lets auto-battle win by losing. Ask for one real answer too.
+
 **A boss with an `idle` loop needs one for every look.** The loop outranks its still, so without it a boss
 changes only while it strikes. `every_look_has_its_art` asks for them.
 

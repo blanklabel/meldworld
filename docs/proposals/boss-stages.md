@@ -303,6 +303,10 @@ bites feed it too; otherwise a party with no healer would have nothing to do.
 
 A greedy party, from the three chests on his floor, starts with that already on the bill.
 
+Built in DG-222, with the lines a little different. Copying him strikes a friend instead of losing a turn.
+Everybody pays for one thing at the first bill unless they sent a dish back, or a party that never met the
+dishes would owe nothing.
+
 ### Ometus (EB-5): seven gimmicks
 
 **Builds:** *what he has seen*. As on his floor: whatever the party does most is worth less on him.

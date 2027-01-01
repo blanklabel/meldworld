@@ -23,6 +23,8 @@ pub(super) struct Table {
     laid: Vec<Dish>,
     taken: usize,
     refused: usize,
+    /// Who has sent something back.
+    declined: BTreeSet<usize>,
     /// Whose next blow is doubled.
     sweet: BTreeSet<usize>,
     lead: Lead,
@@ -30,6 +32,7 @@ pub(super) struct Table {
     owed: Vec<usize>,
     of: usize,
     struck: usize,
+    met: usize,
     from: u64,
     at: u64,
 }
@@ -65,6 +68,10 @@ impl Table {
 
     pub(super) fn charge(&mut self, hero: usize, n: u32) {
         self.bill.insert(hero, n);
+    }
+
+    pub(super) fn declines(&mut self, hero: usize) {
+        self.declined.insert(hero);
     }
 }
 
@@ -206,6 +213,7 @@ impl Battle {
         let Some(at) = t.laid.iter().position(|d| d.whose == hero) else { return Vec::new() };
         let body = t.laid.remove(at).body;
         t.refused += 1;
+        t.declined.insert(hero);
         let mut effects = vec![self.trial_effect(hero, trials::REFUSED_STATUS)];
         effects.extend(self.fall(body));
         effects
@@ -349,10 +357,12 @@ impl Battle {
     /// Everybody once, and then again whoever has had more. How long it takes him, and who is first.
     pub(super) fn reads_it_out(&mut self, able: &[usize]) -> (Option<usize>, u64) {
         let Some(tune) = self.trial.as_ref().map(|t| t.stages.tune.clone()) else { return (None, 0) };
-        let again = self.table().is_some_and(|t| std::mem::replace(&mut t.settled, true));
-        if again {
-            able.iter().for_each(|h| self.on_the_bill(*h));
-        }
+        let Some(t) = self.table() else { return (None, 0) };
+        let again = std::mem::replace(&mut t.settled, true);
+        // Or a party that hits him hard enough never to be asked would owe nothing.
+        let sat_down = |h: &&usize| again || !t.declined.contains(h) && t.bill.get(h).is_none_or(|n| *n == 0);
+        let pays: Vec<usize> = able.iter().filter(sat_down).copied().collect();
+        pays.into_iter().for_each(|h| self.on_the_bill(h));
         let bill = self.laid().map(|t| t.bill.clone()).unwrap_or_default();
         let mut owed = Vec::new();
         for lap in 1..=tune.bill_most {
@@ -362,7 +372,7 @@ impl Battle {
         let (now, first, n) = (self.tick_count, owed.first().copied(), owed.len());
         let wait = if first.is_some() { tune.bill_first_ticks } else { NOTHING_OWED_TICKS };
         if let Some(t) = self.table() {
-            (t.owed, t.of, t.struck, t.from, t.at) = (owed, n, 0, now, now + wait);
+            (t.owed, t.of, t.struck, t.met, t.from, t.at) = (owed, n, 0, 0, now, now + wait);
         }
         (first, wait + tune.bill_gap_ticks * n as u64 + 1)
     }
@@ -386,6 +396,7 @@ impl Battle {
             *n = n.saturating_sub(1);
         }
         t.struck += usize::from(!gone && !guards);
+        t.met += usize::from(!gone && guards);
         if !gone {
             (t.from, t.at) = (now, now + tune.bill_gap_ticks);
         }
@@ -406,9 +417,9 @@ impl Battle {
         let t = self.laid()?;
         let beats = self.trial.as_ref()?.stages.tune.lead_beats;
         match o.row.watch {
-            Watch::Dishes => t.laid.is_empty().then_some(t.taken == 0),
+            Watch::Dishes => t.laid.is_empty().then_some(t.taken == 0 && t.refused > 0),
             Watch::Mimic => (t.lead.beat >= beats).then_some(t.lead.copied + t.lead.ignored == 0),
-            Watch::Bill => (t.owed.is_empty() && self.tick_count >= t.at.min(o.began_at + NOTHING_OWED_TICKS)).then_some(t.struck == 0),
+            Watch::Bill => (t.owed.is_empty() && self.tick_count >= t.at.min(o.began_at + NOTHING_OWED_TICKS)).then_some(t.struck == 0 && (t.met > 0 || t.of == 0)),
             _ => None,
         }
     }

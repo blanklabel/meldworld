@@ -109,7 +109,7 @@ pub(super) fn mimic(c: &Scene, page: &mut Page) {
     let now = show.input.shows;
     let taken = |after: f32| back((show.swung - after) / 0.34) * c.act * open;
     let lit = show.held * open;
-    let glass = c.at.y + 0.92 * cap;
+    let glass = c.at.y + 0.86 * cap;
     let boss = him(c);
     if let Some(what) = now.filter(|_| open > 0.0) {
         let r = boss.tall * mix(0.55, 0.80, taken(0.0)) * (1.0 + 0.05 * lit * (c.t * 9.0).sin());
@@ -137,7 +137,7 @@ pub(super) fn mimic(c: &Scene, page: &mut Page) {
     for i in 0..c.n() {
         let p = pose(i, 0.22);
         let far = p.at.y - glass;
-        let under = Pose { at: Vec2::new(p.at.x, glass - far * mix(1.0, 0.1, smooth(bad))), tall: -p.tall, turn: -p.turn, alpha: p.alpha * c.act * mix(0.42, 1.0, smooth(bad)), ..p };
+        let under = Pose { at: Vec2::new(p.at.x, glass - far * mix(0.78, 0.1, smooth(bad))), tall: -0.78 * p.tall, turn: -p.turn, alpha: p.alpha * c.act * mix(0.42, 1.0, smooth(bad)), ..p };
         page.face(c.cell(i), &under, [0.0, smooth(bad * 2.0), rand(i, 445)]);
     }
     for i in 0..c.n() {
