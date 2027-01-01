@@ -353,6 +353,13 @@ pub struct Sensed {
     pub leads: Option<[i32; 4]>,
 }
 
+impl Sensed {
+    fn of_a_boss(b: &wb::BossProfile) -> Self {
+        let keys = |types: &[meld_proto::DamageType]| types.iter().map(|t| t.to_wire().to_lowercase()).collect();
+        Sensed { weak: keys(&b.weak), resist: keys(&b.resist), immune: keys(&b.immune), heals: keys(&b.heals), ..Default::default() }
+    }
+}
+
 /// One saved party composition (PT-2).
 #[derive(Clone, Debug)]
 pub struct LoadoutLine {
@@ -1026,6 +1033,8 @@ pub enum ServerMsg {
     /// left to notice three new health bars.
     Reinforcements { called_by: String, arrived: usize, another_pack: bool },
     Gauge { updates: Vec<(String, f64, i32, Vec<String>)> },
+    /// What each boss in the fight is weak to and strong against, sent to a party with a Hunter.
+    BossProfiles { bosses: Vec<(String, Sensed)> },
     /// Terminal battle resolution — on victory this feeds the after-action
     /// report banner (XP/chits/items/gear gained this encounter).
     BattleEnded {
@@ -4118,6 +4127,12 @@ impl Inner {
                         .map(|c| (c.combatant_id, c.gauge, c.hp, c.statuses))
                         .collect();
                     self.out.push_back(ServerMsg::Gauge { updates });
+                }
+            }
+            "battle.boss_profiles" => {
+                if let Ok(p) = serde_json::from_value::<wb::BossProfiles>(raw.payload) {
+                    let bosses = p.bosses.into_iter().map(|b| (b.combatant_id.clone(), Sensed::of_a_boss(&b))).collect();
+                    self.out.push_back(ServerMsg::BossProfiles { bosses });
                 }
             }
             "battle.ended" => {

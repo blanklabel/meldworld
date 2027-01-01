@@ -563,6 +563,10 @@ pub(crate) fn pump_net(
                 battle.room_left = room_ms as f32 / 1000.0;
                 battle.room_every = battle.room_left;
                 battle.room_struck.clear();
+                // Told again about the fight it is in, as when a watcher joins it, it has kept these.
+                if battle.battle_id != battle_id {
+                    battle.profiles.clear();
+                }
                 battle.battle_id = battle_id;
                 battle.your_ids = your_combatant_ids;
                 battle.watched_ids = combatants
@@ -922,6 +926,7 @@ pub(crate) fn pump_net(
                     });
                 }
             }
+            ServerMsg::BossProfiles { bosses } => battle.profiles = bosses.into_iter().collect(),
             ServerMsg::Gauge { updates } => {
                 for (id, gauge, hp, statuses) in updates {
                     if let Some(c) = battle.combatants.iter_mut().find(|c| c.id == id) {
