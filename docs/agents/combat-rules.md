@@ -541,6 +541,8 @@ one lasting effect in the game with neither decay nor expiry: `regen +=` accumul
 limit and never faded, so a healer spending turns on it bought permanent, ever-growing party
 sustain — measured at 5 stacks healing 150 HP a turn, forever. When an effect drains to
 nothing its stacks come back, so a long fight can be re-tended rather than capped for good.
+A Mending Draught is not that Regen (`UX-51`, `grant_mending`): fading in whole points gave a small
+hero half the share a big one got, so it is a set share of max HP, spread evenly and never fading.
 
 **A fight-long attack buff is a share of `base_atk`** (snapshot at battle start), so five
 stacks is a linear 5x the single bonus. Computed off the CURRENT attack and added it would

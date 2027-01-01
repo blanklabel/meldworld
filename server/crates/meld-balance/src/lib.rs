@@ -1528,7 +1528,8 @@ pub struct ArmorResist {
 pub struct Consumable {
     pub thrown_atk_mult: f64,
     pub barrier_plates: i32,
-    pub regen_amount: i32,
+    pub mending_share: f64,
+    pub mending_ms: u64,
     pub evasion_pct: i32,
     pub adrenaline_amount: i32,
     pub revive_hp_fraction: f64,

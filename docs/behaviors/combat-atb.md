@@ -133,6 +133,8 @@ On screen only the fall is shown: the health ring empties, and fills again from 
 
 Regen gives HP back on a clock of its own, every `regen_every_ms` (2 s), whoever's turn it is. **[TUNABLE]** Each grant is a small share of the holder's max HP and at least 1, so for a hero of the first floors it is 1 HP every 2 seconds. It stacks up to `max_effect_stacks`, sheds `regen_decay_fraction` of itself (at least 1) every `regen_fades_every_ms`, and never falls below what the holder was born with (a Resonant's own). It gives nothing at full health.
 
+A Mending Draught (`UX-51`) drips on the same clock but does not fade: it gives `mending_share` of the drinker's max HP, spread evenly over `mending_ms`, so every hero gets the same share. It counts as one stack until it is spent, a second one adds its HP and starts the time again, and a drip at full health is wasted.
+
 ---
 
 ## Trapped rooms (DG-55, DG-59)

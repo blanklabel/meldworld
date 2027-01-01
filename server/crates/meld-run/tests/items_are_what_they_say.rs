@@ -4,7 +4,7 @@ use meld_balance::Balance;
 use meld_battle::{Battle, Event};
 use meld_proto::consumables::{ConsumableDef, ConsumableEffect as E, CONSUMABLES};
 use meld_proto::enums::{BattleActionKind, CharacterClass, EffectKind};
-use meld_run::item_effects::{effect_line, hp_share, regen};
+use meld_run::item_effects::{effect_line, hp_share, mending};
 use meld_run::{build_battle, GearBonus, InstanceRun};
 
 const WAIT: u64 = 400;
@@ -71,14 +71,15 @@ fn every_item_does_what_its_line_says() {
             E::Evasion => assert_eq!(token(&battle, "evasion"), said[0], "{line}"),
             E::Adrenaline => assert_eq!(token(&battle, "adrenaline"), said[0], "{line}"),
             E::Regen => {
-                let (each, total) = regen(item, &b);
-                assert_eq!((token(&battle, "regen"), said[0], *said.last().unwrap()), (each, each, total), "{line}");
+                let (share, full) = (mending(item, &b), max("h"));
+                let total = (f64::from(full) * share).round() as i32;
+                assert!(share >= 0.995 && line.contains("all of their HP") || said[0] == (share * 100.0).round() as i32, "{line}");
+                assert_eq!(said.last(), Some(&((b.consumable.mending_ms / 1000) as i32)), "{line}");
                 let started = battle.combatant_hp("h").unwrap();
                 for _ in 0..3_000 {
                     battle.tick();
                 }
-                let got = battle.combatant_hp("h").unwrap() - started;
-                assert!((got - total).abs() <= 2 * each, "{line}: gave {got}");
+                assert_eq!(battle.combatant_hp("h").unwrap(), (started + total).min(full), "{line}");
             }
             E::ThrownAll => {
                 let hit = events.iter().any(|e| {
@@ -90,6 +91,13 @@ fn every_item_does_what_its_line_says() {
             E::Cleanse | E::Panacea => assert!(line.starts_with("Cures"), "{line}"),
         }
     }
+}
+
+/// An Attack banks Adrenaline and hits somebody too, so a bottle has to bank more.
+#[test]
+fn a_fury_philtre_is_worth_more_than_an_attack() {
+    let b = Balance::load_default().unwrap();
+    assert!(b.consumable.adrenaline_amount > b.battle.hunter_adrenaline_per_attack);
 }
 
 /// Whether it can raise somebody is the first thing anybody asks of a heal.

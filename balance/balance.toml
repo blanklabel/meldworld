@@ -1617,9 +1617,11 @@ creature_ward_fraction = 0.6
 # is what prices it, not the number per target.
 thrown_atk_mult = 0.35
 barrier_plates = 2              # Bulwark Tonic: plates granted, before the dose [TUNABLE]
-regen_amount = 2                # Mending Draught: Regen per drip [TUNABLE]
+mending_share = 0.5             # Mending Draught: share of max HP given back over `mending_ms` [TUNABLE]
+mending_ms = 30000
 evasion_pct = 20                # Ghostdust: Evasion percentage points [TUNABLE]
-adrenaline_amount = 6           # Fury Philtre: Adrenaline banked [TUNABLE]
+adrenaline_amount = 50          # Fury Philtre: Adrenaline banked. Keep it over one Attack's
+                                # (`hunter_adrenaline_per_attack`), which also hits [TUNABLE]
 revive_hp_fraction = 0.35       # Soul Urn: a revived hero stands at this much HP [TUNABLE]
 insight_mote_xp = 250           # Insight Mote: XP granted to the drinker [TUNABLE]
 world_xp_item_chance = 0.05     # P(a felled creature drops an Insight Mote) [TUNABLE]
