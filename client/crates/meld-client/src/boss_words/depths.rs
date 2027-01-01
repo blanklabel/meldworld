@@ -1,4 +1,4 @@
-//! The Mire Drowned's later line (DG-216): one with the Drowned pulling at it from below.
+//! The Mire Drowned's later lines: one with the Drowned pulling at it from below (DG-216), and one at the bottom (DG-218).
 
 use super::*;
 
@@ -89,5 +89,58 @@ pub(super) fn drowned(c: &Scene, page: &mut Page) {
                 page.prop(Part::Tear, at, Vec2::new(0.15, 0.28) * cap, 0.0, [0.0; 3], Vec3::ONE, wet * (1.0 - s / 0.7));
             }
         }
+    }
+}
+
+/// The line hangs in the water on what breath it has, and a blow from the bottom lights a length of it.
+pub(super) fn sunk(c: &Scene, page: &mut Page) {
+    let (show, cap) = (c.show, c.cap);
+    let (good, bad) = (show.end(Phase::Answered, 0.0, 1.0), show.end(Phase::Missed, 0.0, 1.4));
+    let fade = smooth((good.max(bad) - 0.65) / 0.35);
+    let near = 1.0 - show.left;
+    let since = (c.t - show.row.hold).max(0.0);
+    let lit = |k: usize| c.off(k).map_or(0.0, |s| 0.55 + 0.45 * (1.0 - (s / 0.8).min(1.0))).max(smooth(good * 3.0));
+    let pose = |i: usize| {
+        let flat = c.plain(i);
+        let phase = rand(i, 661) * 2.0 * PI;
+        let drift = Vec2::new((c.t * 0.9 + phase).sin() * 0.09, (c.t * 1.15 + i as f32 * 0.55).sin() * 0.17);
+        let rises = -3.4 * good * good * (1.0 + 0.5 * rand(i, 662));
+        let sinks = 2.6 * smooth(bad * 1.25 - 0.25 * rand(i, 663)) + 0.20 * near;
+        Pose {
+            at: flat.at + (drift * c.act + Vec2::new(swing(i, 664) * 0.7 * bad, rises + sinks)) * cap,
+            turn: (c.t * 0.8 + phase).sin() * 0.08 * c.act + swing(i, 665) * 0.9 * bad,
+            tall: flat.tall * (1.0 + 0.5 * good),
+            alpha: flat.alpha * (1.0 - fade),
+            ..flat
+        }
+    };
+    for i in 0..c.n() {
+        page.halo(c.cell(i), &pose(i), 0.9);
+    }
+    let wet = c.alpha * smooth(since / 0.7) * (1.0 - fade);
+    for i in (0..c.n()).filter(|i| i % 2 == 0) {
+        let root = pose(i).at + Vec2::Y * 0.42 * cap;
+        let long = mix(0.5, 1.25, rand(i, 666)) * cap;
+        let mut from = root;
+        for j in 1..=4 {
+            let u = j as f32 / 4.0;
+            let to = root + Vec2::new((c.t * 1.1 + u * 2.6 + i as f32 * 0.4).sin() * 0.20 * u * cap, u * long);
+            page.stroke(from, to, mix(0.10, 0.04, u) * cap, false, true, Vec3::new(0.06, 0.20, 0.13), wet * 0.85);
+            from = to;
+        }
+    }
+    for i in 0..c.n() {
+        page.face(c.cell(i), &pose(i), [(near * 0.9 + bad).min(1.0), lit(c.chunk(i)), rand(i, 667)]);
+    }
+    let count = mix(34.0, 5.0, near).round() as usize;
+    let burst = smooth(good * 4.0);
+    c.bits(page, count, 668, |j, u| {
+        let at = c.at + Vec2::new(swing(j, 669) * (c.half() + cap) + (u * 9.0 + j as f32).sin() * 0.12 * cap, mix(1.9, -1.7, u) * cap);
+        (at, cap * mix(0.09, 0.22, rand(j, 670)), Vec3::new(0.70, 1.30, 1.35), wet * mix(0.65, 1.0, burst) * (u * PI).sin(), true)
+    });
+    for j in 0..16usize {
+        let u = (good * 1.3 - rand(j, 671) * 0.3).clamp(0.0, 1.0);
+        let at = c.at + Vec2::new(swing(j, 672) * c.half(), mix(1.6, -4.0, u) * cap);
+        page.prop(Part::Bubble, at, Vec2::splat(cap * mix(0.25, 0.6, rand(j, 673))), 0.0, [0.0; 3], Vec3::ONE, (u * PI).sin());
     }
 }

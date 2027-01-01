@@ -56,6 +56,7 @@ const KIND_PASSED: f32 = 35.0;
 const KIND_BOTH:   f32 = 36.0;
 const KIND_UNDER:  f32 = 37.0;
 const KIND_DROWNED: f32 = 40.0;
+const KIND_SUNK: f32 = 41.0;
 
 const PART_NONE:   f32 = 0.0;
 const PART_HALO:   f32 = 1.0;
@@ -383,6 +384,14 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(s.rgb, vec3<f32>(0.14, 0.36, 0.17) * (0.7 + grain * 0.7), climbs * v);
         s.rgb = mix(s.rgb, vec3<f32>(1.5, 1.9, 1.7), w * 0.7);
         s.rim = vec3<f32>(0.01, 0.05, 0.06);
+    } else if (kind == KIND_SUNK) {
+        // Lit from over them: bright along the top, and going out as their breath does.
+        let light = caustic(p * 1.5, words.a.y);
+        let high = 1.0 - smoothstep(0.05, 0.95, in.at.y);
+        s.rgb = mix(vec3<f32>(0.34, 0.62, 0.70), vec3<f32>(0.86, 1.16, 1.14), high) * (0.90 + grain * 0.16) * (1.0 + slope * 0.5);
+        s.rgb = mix(s.rgb, s.rgb * vec3<f32>(0.34, 0.50, 0.62), v) + vec3<f32>(0.12, 0.42, 0.42) * light * (1.0 - v);
+        s.rgb = mix(s.rgb, vec3<f32>(0.75, 2.3, 2.2), w);
+        s.rim = vec3<f32>(0.00, 0.04, 0.08);
     } else if (kind == KIND_SPIKE) {
         // Iron straight out of the fire: hot at the top, black at the foot.
         let hot = 1.0 - smoothstep(0.18, 0.80, in.at.y + (grain - 0.5) * 0.35);

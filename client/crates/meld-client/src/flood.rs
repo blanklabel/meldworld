@@ -5,6 +5,7 @@ use bevy::math::Affine2;
 use bevy::prelude::*;
 use meld_proto::trials::{floods, WATER_TOKEN};
 
+use crate::diving::submerged;
 use crate::BattleData;
 
 /// The arena is well inside this.
@@ -16,10 +17,14 @@ const TILE: &str = "bosses/miredrowned_teeming/water.png";
 /// It stands in a film of it from the start.
 const FILM: f32 = 0.07;
 const STEP: f32 = 0.18;
+/// Up past everybody's head, and gone from the picture by then.
+const OVERHEAD: f32 = 3.4;
+const CLEAR: f32 = 0.62;
 
 #[derive(Component)]
 pub(crate) struct Flood {
     deep: f32,
+    over: f32,
 }
 
 fn deep(battle: &BattleData) -> Option<u32> {
@@ -55,10 +60,10 @@ pub(crate) fn raise_the_water(
                 })
                 .load(TILE);
             commands.spawn((
-                Flood { deep: -0.6 },
+                Flood { deep: -0.6, over: 0.0 },
                 Mesh3d(meshes.add(Plane3d::default().mesh().size(WIDE, WIDE))),
                 MeshMaterial3d(mats.add(StandardMaterial {
-                    base_color: Color::srgba(1.0, 1.0, 1.0, 0.62),
+                    base_color: Color::srgba(1.0, 1.0, 1.0, CLEAR),
                     base_color_texture: Some(tile.clone()),
                     uv_transform: Affine2::from_scale(Vec2::splat(WIDE / TILE_WIDE)),
                     alpha_mode: AlphaMode::Blend,
@@ -78,7 +83,16 @@ pub(crate) fn raise_the_water(
         commands.entity(e).despawn();
         return;
     }
-    let y = height(flood.deep) + 0.012 * (time.elapsed_secs() * 1.3).sin();
+    let closes = if submerged(&battle) { 1.0 } else { 0.0 };
+    let was = flood.over;
+    flood.over = (was + (closes - was) * (1.0 - (-time.delta_secs() * 2.2).exp())).clamp(0.0, 1.0);
+    if (flood.over - closes).abs() < 0.004 {
+        flood.over = closes;
+    }
+    if let Some(mut mat) = (flood.over != was).then(|| mats.get_mut(&mat.0)).flatten() {
+        mat.base_color = Color::srgba(1.0, 1.0, 1.0, CLEAR * (1.0 - ((flood.over - 0.25) / 0.45).clamp(0.0, 1.0)));
+    }
+    let y = height(flood.deep) + flood.over * OVERHEAD + 0.012 * (time.elapsed_secs() * 1.3).sin();
     if (tf.translation.y - y).abs() > 1e-3 {
         tf.translation.y = y;
     }

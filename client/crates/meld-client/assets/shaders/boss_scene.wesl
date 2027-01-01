@@ -45,6 +45,7 @@ const KIND_PASSED: i32 = 35;
 const KIND_BOTH: i32 = 36;
 const KIND_UNDER: i32 = 37;
 const KIND_DROWNED: i32 = 40;
+const KIND_SUNK: i32 = 41;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;
@@ -197,6 +198,10 @@ fn warp(uv: vec2<f32>, kind: i32, a: f32) -> vec2<f32> {
             let deep = smoothstep(0.0, 0.10, uv.y - scene.more.z);
             let sway = vec2<f32>(sin(uv.y * 30.0 + t * 2.0), cos(uv.x * scene.what.w * 17.0 + t * 1.5));
             return uv + sway * 0.0045 * deep * a;
+        }
+        case 41: {
+            let sway = vec2<f32>(sin(uv.y * 17.0 + t * 1.4), cos(uv.x * scene.what.w * 11.0 + t * 1.1));
+            return uv + sway * 0.0028 * a;
         }
         case 7: {
             return uv + vec2<f32>(0.0, slat(uv, a).shift);
@@ -374,6 +379,21 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let foam = 1.0 - smoothstep(0.0, 0.0045, abs(uv.y - line));
             c += vec3<f32>(0.30, 0.46, 0.46) * foam * a;
             c = mix(c, c * 0.35, dark);
+        }
+        case 41: {
+            // The surface is far overhead, and what comes through it goes out with their breath.
+            let x = (uv.x - 0.5) * scene.what.w;
+            let fan = x / (0.55 + uv.y * 0.9);
+            let shaft = smoothstep(0.52, 0.86, noise(vec2<f32>(fan * 7.0 + t * 0.10, t * 0.16)) * 0.65 + noise(vec2<f32>(fan * 17.0 - t * 0.13, 4.0)) * 0.35);
+            c += vec3<f32>(0.05, 0.20, 0.22) * shaft * pow(1.0 - uv.y * 0.85, 2.0) * (1.0 - 0.75 * near) * a;
+            let q = vec2<f32>(x, uv.y * 1.9) * 12.0;
+            let web = abs(noise(q + t * 0.40) - noise(q * 1.1 - t * 0.34 + 9.0));
+            c += vec3<f32>(0.015, 0.060, 0.062) * pow(1.0 - clamp(web * 2.2, 0.0, 1.0), 6.0) * smoothstep(0.25, 0.75, uv.y) * (1.0 - 0.6 * near) * a;
+            // Silt, hanging.
+            let cell = vec2<f32>(x, uv.y - t * 0.006) * 26.0;
+            let at = fract(cell) - vec2<f32>(0.2) - 0.6 * vec2<f32>(hash(floor(cell)), hash(floor(cell) + 31.0));
+            c += vec3<f32>(0.10, 0.20, 0.18) * (1.0 - smoothstep(0.02, 0.07, length(at))) * step(0.72, hash(floor(cell) + 7.0)) * a;
+            c = mix(c, vec3<f32>(0.002, 0.016, 0.034), dark);
         }
         case 6, 30, 31: {
             c = mix(c, vec3<f32>(0.007, 0.004, 0.014), dark);

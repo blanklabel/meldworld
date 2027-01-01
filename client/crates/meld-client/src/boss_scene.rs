@@ -375,6 +375,17 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.02, 0.12, 0.13) * lost,
             ..plain
         },
+        Kind::Sunk => Look {
+            tint: Vec3::new(0.50, 0.86, 1.06),
+            saturation: mix(0.74, 0.42, near),
+            blur: mix(0.0015, 0.0040, near),
+            dark: mix(0.70, 0.96, near),
+            light: mix(0.90, 0.68, near),
+            radius: mix(0.56, 0.42, near),
+            spared: 0.9,
+            flare: Vec3::new(0.01, 0.07, 0.11) * lost,
+            ..plain
+        },
         Kind::Spike => Look {
             tint: Vec3::new(1.14, 0.84, 0.70),
             saturation: 0.58,
