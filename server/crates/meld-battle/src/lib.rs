@@ -2237,6 +2237,7 @@ impl Battle {
         let now = self.tick_count;
         let cracked = self.trial_cracked();
         let boss_tempo = self.boss_tempo();
+        let under_slow = self.under_slow();
         for i in 0..n {
             let f = &mut self.fighters[i];
             if !f.alive || f.awaiting || f.gauge >= 1.0 || f.channel.is_some() || cracked == Some(i) {
@@ -2301,6 +2302,7 @@ impl Battle {
             // the striker visibly runs down its own lane and arrives first, where a grant
             // would teleport its icon to the GO end and read as the bar having broken.
             let rate_mult = slowed_to
+                * under_slow
                 * boss_tempo.filter(|(b, _)| *b == i).map_or(1.0, |(_, quicker)| quicker)
                 * snared
                 * if f.surged { surge_mult } else { 1.0 }

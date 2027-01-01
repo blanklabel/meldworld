@@ -393,6 +393,14 @@ pub struct BossStages {
     pub drain_every_ticks: u64,
     pub drain_hit: f64,
     pub drag_hit: f64,
+    pub deep_least: u32,
+    pub sink_ticks: u64,
+    pub float_ticks: u64,
+    pub air_ticks: u64,
+    pub under_slow: f64,
+    pub deep_blows_per_hero: f64,
+    pub lone_deep_blows: u32,
+    pub drown_hit: f64,
 }
 
 /// Every hit is a share of the hero's max HP.

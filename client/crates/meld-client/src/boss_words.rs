@@ -116,6 +116,7 @@ pub(crate) enum Kind {
     Eyes = 30,
     Prey = 31,
     Drowned = 40,
+    Sunk = 41,
 }
 
 impl Kind {
@@ -359,6 +360,18 @@ pub(crate) const ROWS: &[Row] = &[
         hit: None,
         answered: Cue::WaterDrop,
         missed: Cue::Wave,
+    },
+    Row {
+        boss: "miredrowned",
+        row: 2,
+        kind: Kind::Sunk,
+        hold: 0.9,
+        opens: Cue::Wave,
+        turns: Some(Cue::GraveMoan),
+        bed: Some(Cue::Bubbles),
+        hit: Some(Cue::Gulp),
+        answered: Cue::Wave,
+        missed: Cue::GraveMoan,
     },
     Row {
         boss: "gloamhound",
@@ -774,7 +787,7 @@ impl Show {
     fn crowded(&self, stage: &Stage) -> bool {
         match self.row.kind {
             // Stones, a dive or its own size move the camera, so where it stands says nothing.
-            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl | Kind::Pole | Kind::Spike | Kind::Drowned => self.others > 0,
+            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl | Kind::Pole | Kind::Spike | Kind::Drowned | Kind::Sunk => self.others > 0,
             _ => stage.surrounded(),
         }
     }
@@ -1334,6 +1347,7 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Pole => magnet::poles(&scene, page),
         Kind::Spike => magnet::spikes(&scene, page),
         Kind::Drowned => depths::drowned(&scene, page),
+        Kind::Sunk => depths::sunk(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }

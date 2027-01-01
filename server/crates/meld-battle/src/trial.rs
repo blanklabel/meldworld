@@ -72,6 +72,7 @@ pub(super) struct Open {
     pub(super) pull: magnet::Pull,
     pub(super) throws: magnet::Throws,
     pub(super) grip: mire::Grip,
+    pub(super) dive: mire::Dive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -282,7 +283,7 @@ impl Battle {
             let shut = open.is_some_and(|o| o.row.shell && !cracked(o)) && !hangs;
             let shell = if shut { t.tune.shell_damage_mult } else { 1.0 };
             let cracked = if self.tick_count < t.cracked_until || hangs { t.tune.open_damage_mult } else { 1.0 };
-            if self.underground(i) {
+            if self.underground(i) || self.too_far_up() {
                 return 0.0;
             }
             shell * cracked * t.tune.grudge_hide.powf(held)
@@ -485,6 +486,7 @@ impl Battle {
                 done
             }
             Watch::Wings if landed && strikes => self.opened().map_or(0.0, |o| self.strike_the_heart(o, i, guarded)),
+            Watch::Sinks => f64::from(landed && strikes && self.at_the_bottom(i)),
             Watch::Burrows => f64::from(body.is_some() && self.opened().is_some_and(|o| o.dig.place == body)),
             Watch::Guards => f64::from(guards),
             Watch::Timing => f64::from(landed && strikes && !early && guarded),
@@ -627,6 +629,7 @@ impl Battle {
         match o.row.watch {
             Watch::Bare | Watch::Among => (heroes * tune.scale_blows_per_hero).max(tune.scale_blows_min) as f64,
             Watch::Breath => (heroes * tune.breath_blows_per_hero) as f64,
+            Watch::Sinks => self.deep_blows(heroes),
             _ => o.need,
         }
     }
@@ -736,6 +739,7 @@ impl Battle {
             Watch::Wings => t_stages.wings_window_ticks,
             Watch::Haunted => t_stages.haunted_window_ticks,
             Watch::Kneels => t_stages.kneel_window_ticks,
+            Watch::Sinks => t_stages.air_ticks,
             Watch::Burrows => t_stages.rises as u64 * (t_stages.rise_quiet_ticks + t_stages.lone_rise_stirs_ticks),
             Watch::Prey => t_stages.bite_first_ticks * 2,
             Watch::Body if self.builds().is_some() => tune.window_ticks * bodies.len().max(able.len()) as u64 / able.len() as u64,
@@ -748,6 +752,7 @@ impl Battle {
         let bowl = self.pour(row.watch, &able);
         let (pull, throws) = (self.draw_together(row.watch, &able), self.bristle(row.watch, &able));
         let grip = self.take_hold(row.watch, &able, &bodies);
+        let dive = self.go_under(row.watch);
         let (mark, window) = match row.watch {
             Watch::Holds => (None, t_stages.held_ticks + 1),
             Watch::Poles => (pull.ends.first().copied(), t_stages.poles_ticks + t_stages.poles_again_ticks * u64::from(t_stages.poles_bounces) + 1),
@@ -812,6 +817,7 @@ impl Battle {
             pull,
             throws,
             grip,
+            dive,
         };
         open.need = self.blows_wanted(&open, &tune, able.len());
 
@@ -960,6 +966,7 @@ impl Battle {
         self.let_fly(events);
         self.the_water_moves();
         self.pull_under(events);
+        self.sink_or_float();
         self.hold_the_stage();
         self.open_the_stage();
         self.turn_the_stage(events);
@@ -994,7 +1001,7 @@ impl Battle {
             Watch::Marked | Watch::Wake | Watch::Brace => o.done >= o.need,
             // Capped at what the standing heroes could give.
             Watch::Prey => o.hunt.over && !o.hunt.lost && o.hunt.missed == 0,
-            Watch::Bare | Watch::Among => o.done >= o.need.min(self.blows_wanted(o, &t.tune, up)),
+            Watch::Bare | Watch::Among | Watch::Sinks => o.done >= o.need.min(self.blows_wanted(o, &t.tune, up)),
             Watch::Breath => {
                 let able = self.able();
                 over && o.done >= o.need.min(self.blows_wanted(o, &t.tune, up))
@@ -1098,6 +1105,7 @@ impl Battle {
             effects.extend(fallen);
             effects.extend(self.pay_for(boss, &o));
             effects.extend(self.pull_metal(boss));
+            effects.extend(self.poison_washes_out());
             if let Some(t) = self.trial.as_mut() {
                 t.grudge = (t.grudge + u32::from(!row.watch.forgives())).min(t.tune.grudge_max);
                 t.next_at = self.tick_count + t.tune.again_ticks;
@@ -1216,6 +1224,7 @@ impl Battle {
                 heroes.into_iter().flat_map(|i| self.trial_hit(i, tune.wide_hit)).collect()
             }
             Missed::PaidOnTheWay => Vec::new(),
+            Missed::Drowns => self.drowns(heroes, dearer, tune.miss_max),
             Missed::EachHandPays => self.plant_roses(o),
             Missed::BothEndsPay => {
                 let share = self.trial.as_ref().map_or(0.0, |t| t.stages.tune.chain_hit);
@@ -1403,7 +1412,7 @@ impl Battle {
                     let left = self.bites_left(o) as f64;
                     Some((left / (left + o.hunt.done() as f64).max(1.0), None))
                 }
-                Watch::Bare | Watch::Among | Watch::Breath | Watch::Guards | Watch::Timing | Watch::Signals | Watch::Feed => {
+                Watch::Bare | Watch::Among | Watch::Breath | Watch::Guards | Watch::Timing | Watch::Signals | Watch::Feed | Watch::Sinks => {
                     Some(to_go(o.done, need))
                 }
                 Watch::RefrainStrikes | Watch::Silence | Watch::Echo => None,
@@ -1457,6 +1466,11 @@ impl Battle {
             if let Some(h) = o.pull.called() {
                 wanted.entry(h).or_default().push(trials::CALLED_TOKEN.to_string());
             }
+            if o.row.watch == Watch::Sinks {
+                for h in self.able() {
+                    wanted.entry(h).or_default().push(format!("{}{}/{}", trials::DEPTH_TOKEN, o.dive.steps(h), o.dive.bottom));
+                }
+            }
             for (it, hero) in &o.grip.of {
                 wanted.entry(*hero).or_default().push(trials::HELD_TOKEN.to_string());
                 let whom = format!("{}{}", trials::HOLDS_TOKEN, fighters[*hero].combatant_id);
@@ -1500,6 +1514,7 @@ impl Battle {
                 | Watch::Poles
                 | Watch::Spikes
                 | Watch::Holds
+                | Watch::Sinks
                 | Watch::Volley => t.stance.iter().copied().collect(),
                 Watch::RefrainStrikes | Watch::Feed => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
                 _ => Vec::new(),

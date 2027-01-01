@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The Mire Drowned with its dead climbing out round it (DG-216), and one of the Drowned.
+"""The Mire Drowned with its dead climbing out round it (DG-216) and at the bottom of its own water (DG-218), and
+one of the Drowned.
 
     python3 client/scripts/make_mire_looks.py
 
-Writes `bosses/miredrowned_risen`, the water and the hand round a leg with it, as `make_bishop_looks.py` does for the Bishop, and
+Writes `bosses/miredrowned_risen` and `bosses/miredrowned_under`, the water and the hand round a leg with it, as `make_bishop_looks.py` does for the Bishop, and
 `fx/words/drowned.png` as `make_penitent.py` does his Penitents.
 """
 import colorsys
@@ -18,6 +19,8 @@ FLESH = [(8, 14, 20), (20, 36, 42), (36, 60, 64), (58, 88, 88), (88, 122, 116), 
 WEED = [(6, 16, 12), (14, 38, 24), (26, 64, 36), (46, 96, 48), (82, 136, 62)]
 RAG = [(10, 12, 18), (22, 28, 36), (38, 48, 56), (58, 72, 78)]
 GLOW = [(26, 120, 116), (60, 196, 178), (150, 244, 220), (236, 255, 248)]
+ABYSS = [(4, 8, 20), (10, 22, 40), (18, 42, 64), (30, 70, 92), (52, 108, 124), (94, 160, 166)]
+LAMP = [(20, 90, 130), (50, 190, 214), (150, 250, 240), (240, 255, 255)]
 BOG = [(24, 74, 74), (32, 92, 90), (44, 112, 106), (92, 162, 146), (176, 230, 206)]
 WATER = [(30, 92, 100), (74, 158, 158), (160, 226, 214)]
 
@@ -54,6 +57,44 @@ class Bog:
         self.weed(out, f)
         self.weeps(out, f)
         return out
+
+    def under(self, f=0):
+        """Down where it lives: black water for flesh, its weed and rags afloat, and a light in its ribs."""
+        out = {}
+        tall = self.foot - self.top
+        heart = (self.middle, self.top + 0.50 * tall)
+        for (x, y), c in self.on.items():
+            v, kind = max(c) / 255, stuff(c)
+            if kind == "ink":
+                out[x, y] = c
+            elif kind == "light":
+                out[x, y] = tone(LAMP, 0.35 + v * 0.7)
+            elif kind == "moss":
+                out[x, y] = tone(WEED[:4], v * 1.3)
+            else:
+                near = math.hypot((x - heart[0]) / 26, (y - heart[1]) / 20)
+                beat = 0.10 * math.sin(f / FRAMES * 2 * math.pi)
+                lit = near < 0.62 + beat + 0.20 * noise(x // 2, y // 2, 75) and kind != "rag" and v > 0.30
+                pale = y < self.top + 0.36 * tall and v > 0.60
+                out[x, y] = tone(LAMP, v * 0.95) if lit else tone(PALE[:5] if pale else ABYSS, v * 1.05)
+        self.afloat(out, f)
+        return out
+
+    def afloat(self, out, f):
+        """Strands off everything that has an upper edge, all of them reaching for the surface."""
+        for x in range(self.w):
+            if noise(x // 2, 3, 76) < 0.66:
+                continue
+            over = [y for (px, y) in self.on if px == x and y < self.top + 110 and (x, y - 1) not in self.on]
+            if not over:
+                continue
+            y0, long = min(over), int(8 + 26 * noise(x // 2, 4, 77))
+            for k in range(long):
+                sway = round(3.0 * (k / long) * math.sin(k * 0.30 + x * 0.7 - f / FRAMES * 2 * math.pi))
+                p = (x + sway, y0 - 1 - k)
+                for q in [p, (p[0] + 1, p[1])] if k < 0.65 * long else [p]:
+                    if q not in self.on and 0 <= q[0] < self.w and q[1] >= 0:
+                        out[q] = LAMP[1] if k == long - 1 and noise(x, 5, 78) > 0.6 else WEED[4 - int(3.4 * k / long)]
 
     def weed(self, out, f):
         for x in range(self.w):
@@ -177,27 +218,34 @@ def hand():
     return {(px - left, py - top): c for (px, py), c in whole.items() if 0 <= px - left < GRIP and 0 <= py - top < GRIP}
 
 
+def look(name, stand, clips, before, after, glow, early):
+    """How it stands and strikes, the change from `before`, and `before` with this one coming through."""
+    at = ART / f"miredrowned_{name}"
+    was, now = before(stand, 0), after(stand, 0)
+    # The water takes it from the feet up.
+    order = {(x, y): (stand.foot - y) / (stand.foot - stand.top) * 0.9 + 0.1 * noise(x // 2, y // 3, 4) for x, y in set(was) | set(now)}
+    stand.write(at / "rotations/south.png", now)
+    for clip, drawn in clips.items():
+        for f, body in enumerate(drawn):
+            body.write(at / f"animations/{clip}/south/frame_{f:03}.png", after(body, f))
+    for f in range(FRAMES):
+        stand.write(at / f"animations/change/south/frame_{f:03}.png", spread(stand, was, now, order, (f + 1) / FRAMES * 1.08, glow))
+    for f, body in enumerate([stand, *clips["attack"]]):
+        old, new = before(body, f), after(body, f)
+        line = body.foot - 0.30 * (body.foot - body.top)
+        both = {p: new.get(p) if early(body, p, line) else old.get(p) for p in set(old) | set(new)}
+        body.write(at / f"animations/showing/south/frame_{f:03}.png", {p: c for p, c in both.items() if c})
+
+
 def main():
     it = ART / "miredrowned"
     stand = Bog(it / "rotations/south.png")
     clips = {clip: [Bog(it / f"animations/{clip}/south/frame_{f:03}.png") for f in range(FRAMES)] for clip in CLIPS}
-    at = ART / "miredrowned_risen"
-    now = stand.risen()
-    # The water takes it from the feet up.
-    order = {(x, y): (stand.foot - y) / (stand.foot - stand.top) * 0.9 + 0.1 * noise(x // 2, y // 3, 4) for x, y in set(stand.on) | set(now)}
-    stand.write(at / "rotations/south.png", now)
-    for clip, drawn in clips.items():
-        for f, body in enumerate(drawn):
-            body.write(at / f"animations/{clip}/south/frame_{f:03}.png", body.risen(f))
-    for f in range(FRAMES):
-        stand.write(at / f"animations/change/south/frame_{f:03}.png", spread(stand, stand.on, now, order, (f + 1) / FRAMES * 1.08, GLOW[2]))
-    for f, body in enumerate([stand, *clips["attack"]]):
-        after = body.risen(f)
-        line = body.foot - 0.30 * (body.foot - body.top)
-        early = {p: after.get(p) if p[1] > line or p in body.on and stuff(body.on[p]) == "light" else body.on.get(p) for p in set(body.on) | set(after)}
-        body.write(at / f"animations/showing/south/frame_{f:03}.png", {p: c for p, c in early.items() if c})
+    eyes = lambda body, p: p in body.on and stuff(body.on[p]) == "light"
+    look("risen", stand, clips, lambda b, f: b.on, Bog.risen, GLOW[2], lambda b, p, line: p[1] > line or eyes(b, p))
+    look("under", stand, clips, Bog.risen, Bog.under, LAMP[2], lambda b, p, line: p[1] > line or eyes(b, p))
     save(OUT / "drowned.png", SIZE, drowned())
-    save(at / "hand.png", GRIP, hand())
+    save(ART / "miredrowned_risen/hand.png", GRIP, hand())
     water()
 
 

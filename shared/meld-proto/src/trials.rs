@@ -102,10 +102,14 @@ pub enum Watch {
     /// Each body has hold of a hero ([`HELD_TOKEN`]) and drains them. A guard keeps that hero from
     /// being pulled under. Killing the body frees them, and raises the water.
     Holds,
+    /// The water closes over everybody and the boss is at the bottom of it. A hero in a guard sinks
+    /// ([`DEPTH_TOKEN`]), and floats back up out of one. Only a blow struck from the bottom reaches
+    /// it. Every bar runs slow, and the clock is the breath they have.
+    Sinks,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 31] = [
+    pub const ALL: [Watch; 32] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -137,6 +141,7 @@ impl Watch {
         Watch::Poles,
         Watch::Spikes,
         Watch::Holds,
+        Watch::Sinks,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -173,6 +178,7 @@ impl Watch {
             Watch::Poles => "poles",
             Watch::Spikes => "spikes",
             Watch::Holds => "holds",
+            Watch::Sinks => "sinks",
         }
     }
 
@@ -200,8 +206,8 @@ impl Watch {
     pub fn bars(self, tell: crate::abilities::Tell) -> bool {
         use crate::abilities::Tell;
         use Watch::*;
-        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Burrows | Among);
-        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey | Poles | Holds);
+        let holds = matches!(self, Breath | Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Burrows | Among | Sinks);
+        let strikes = matches!(self, Plates | Brace | Breath | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey | Poles | Holds | Sinks);
         match tell {
             Tell::Plates | Tell::Eye => holds,
             // Nobody may guard twice running in an echo, and a swelling leaves them little else.
@@ -254,6 +260,8 @@ pub enum Missed {
     BothEndsPay,
     /// Nothing more: it was paid for on the way.
     PaidOnTheWay,
+    /// Every hero takes `drown_hit`.
+    Drowns,
 }
 
 /// What a trial about bodies summons. A boss that keeps them ([`builds`]) makes up the number.
@@ -352,6 +360,7 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "ironmaw", look: Some("mane"), line: "Its needles are red hot", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "miredrowned", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "miredrowned", look: Some("risen"), line: "They were here first", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "miredrowned", look: Some("under"), line: "There is no floor", weak: &[], tough: &[], only_now: &[] },
 ];
 
 pub fn stages_of(boss: &str) -> impl Iterator<Item = &'static Stage> + '_ {
@@ -407,6 +416,13 @@ pub const HELD_TOKEN: &str = "trial_held";
 pub const HOLDS_TOKEN: &str = "trial_holds:";
 /// The status effect as a hero is pulled under.
 pub const UNDERWATER_STATUS: &str = "trial_underwater";
+/// `trial_depth:<n>/<of>` on each hero in a `Sinks`: how far they have sunk, and where the bottom is.
+pub const DEPTH_TOKEN: &str = "trial_depth:";
+
+pub fn depth_on<S: AsRef<str>>(statuses: &[S]) -> Option<(u32, u32)> {
+    let (n, of) = statuses.iter().find_map(|s| s.as_ref().strip_prefix(DEPTH_TOKEN)?.split_once('/'))?;
+    Some((n.parse().ok()?, of.parse().ok()?))
+}
 
 /// `trial_blades:<n>` and `trial_mail:<n>`: the weapons and the plates in its mane.
 pub const BLADES_TOKEN: &str = "trial_blades:";
@@ -826,6 +842,19 @@ pub const TRIALS: &[Trial] = &[
         missed_text: "Somebody is under the water",
     },
     Trial {
+        boss: "miredrowned",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Sinks,
+        shell: false,
+        missed: Missed::Drowns,
+        bodies: None,
+        quick: false,
+        tell: "The water closes over everybody",
+        answered_text: "Up, and into the air",
+        missed_text: "Nobody has any breath left",
+    },
+    Trial {
         boss: "ashenleviathan",
         opens: Opens::Every,
         mode: Mode::Channel,
@@ -1128,6 +1157,8 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Hands if called && (!marked || guarded) => Answer::Strike,
         Watch::Holds if wears(HELD_TOKEN) => Answer::Defend,
         Watch::Holds => Answer::StrikeTheBody,
+        Watch::Sinks if depth_on(hero).is_some_and(|(n, of)| n >= of) => Answer::Strike,
+        Watch::Sinks => Answer::Defend,
         Watch::Poles if called => Answer::Strike,
         Watch::Spikes if passed => Answer::Free,
         Watch::Spikes => Answer::Defend,
@@ -1193,7 +1224,7 @@ mod tests {
             let (guard, plates, swell) = match w {
                 Plates | Brace | Hands | Chained | Poles | Holds => (false, false, true),
                 Prey => (false, false, true),
-                Breath | Timing | Feed | Echo | Wings | Among | Burrows => (true, true, true),
+                Breath | Timing | Feed | Echo | Wings | Among | Burrows | Sinks => (true, true, true),
                 Guards | RefrainStrikes | Silence | Signals => (true, true, false),
                 Wake | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted | Kneels | Collects | Spikes => (false, false, false),
             };
@@ -1293,7 +1324,7 @@ mod tests {
         for w in Watch::ALL {
             assert_eq!(open_on(&[format!("trial:{}", w.token())]), Some(w));
             let on = [format!("trial:{}", w.token()), "trial_count:2".to_string()];
-            let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN], &[CALLED_TOKEN], &[TIED_TOKEN, TAUT_TOKEN]].iter().any(|hero| {
+            let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN], &[CALLED_TOKEN], &[TIED_TOKEN, TAUT_TOKEN], &["trial_depth:4/4"]].iter().any(|hero| {
                 use Answer::*;
                 matches!(
                     answer(&on, hero),
@@ -1317,6 +1348,8 @@ mod tests {
         assert_eq!(answer(&["trial:breath", HOLD_TOKEN], nobody), Some(Answer::Defend));
         assert_eq!(answer(&["trial:brace"], marked), Some(Answer::Defend));
         assert_eq!(answer(&["trial:wake"], nobody), Some(Answer::StrikeTheTaken));
+        assert_eq!(answer(&["trial:sinks"], &["trial_depth:1/3", GUARD_TOKEN]), Some(Answer::Defend));
+        assert_eq!(answer(&["trial:sinks"], &["trial_depth:3/3", GUARD_TOKEN]), Some(Answer::Strike));
         assert_eq!(answer(&["trial:prey", "trial_built:2"], nobody), Some(Answer::StrikeTheBody));
         assert_eq!(answer(&["trial:prey", "trial_built:2", HOLD_TOKEN], nobody), Some(Answer::Strike));
     }

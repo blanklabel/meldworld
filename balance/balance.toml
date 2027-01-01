@@ -4301,6 +4301,14 @@ held_ticks = 80              # the Drowned pull whoever they still hold under af
 drain_every_ticks = 20        # ...and until then drain them this often...
 drain_hit = 0.05              # ...for this, unless they guard
 drag_hit = 0.45               # to a hero pulled under
+deep_least = 2                # with the water over everybody it is this many steps down, and one more for each step the water had risen
+sink_ticks = 14               # a hero in a guard sinks a step in this long...
+float_ticks = 30              # ...and floats up one in this long out of it
+air_ticks = 240               # how long they have...
+under_slow = 0.75             # ...with every bar filling this much as fast
+deep_blows_per_hero = 1.0     # struck from the bottom, to bring them all back up
+lone_deep_blows = 2
+drown_hit = 0.30              # to everybody, when the breath runs out
 
 [boss_trials]
 acts_quicker = 1.7            # a boss with moves fills its bar this much quicker, so it attacks and casts around them...

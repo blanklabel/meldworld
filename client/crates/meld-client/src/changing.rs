@@ -56,6 +56,7 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("vigil") => [Cue::Hush, Cue::HushLift],
         Some("bowl") => [Cue::Goblet, Cue::Gulp],
         Some("risen") => [Cue::Bubbles, Cue::Wave],
+        Some("under") => [Cue::Wave, Cue::Bubbles],
         Some("poles") => [Cue::PlatesLock, Cue::PlatesClang],
         Some("mane") => [Cue::FireFlare, Cue::JawsStrain],
         Some("bright") => [Cue::StoneCrack, Cue::CrackWide],

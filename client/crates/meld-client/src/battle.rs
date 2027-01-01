@@ -202,6 +202,13 @@ pub(crate) struct SpriteQuad {
     forward: Vec3,
 }
 
+#[cfg(test)]
+impl SpriteQuad {
+    pub(crate) fn of(id: &str) -> SpriteQuad {
+        SpriteQuad { id: id.to_string(), mat: default(), base: Color::WHITE, forward: Vec3::ZERO }
+    }
+}
+
 /// The enemy the player has singled out — a diamond marker floats over its head in
 /// the 3D arena. Set by tapping an enemy sprite ([`battle_click_target`]); while the
 /// Target picker is open the picker's cursor drives the marker instead.

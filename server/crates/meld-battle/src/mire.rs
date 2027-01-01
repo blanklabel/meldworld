@@ -1,5 +1,5 @@
 //! The Mire Drowned (DG-216, docs/proposals/boss-stages.md): the water that rises round the party,
-//! and the Drowned who climb out of it.
+//! the Drowned who climb out of it, and the fight at the bottom of it.
 
 use super::*;
 use crate::trial::Open;
@@ -27,6 +27,23 @@ pub(super) struct Grip {
     pub(super) guarded: bool,
 }
 
+/// `Sinks`: how far down each hero is, in steps.
+#[derive(Default)]
+pub(super) struct Dive {
+    pub(super) bottom: u32,
+    down: HashMap<usize, f64>,
+}
+
+impl Dive {
+    pub(super) fn steps(&self, hero: usize) -> u32 {
+        self.down.get(&hero).map_or(0, |d| (d + 1e-6) as u32).min(self.bottom)
+    }
+
+    fn reached(&self, hero: usize) -> bool {
+        self.steps(hero) >= self.bottom
+    }
+}
+
 impl Battle {
     pub(super) fn water_power(&self, boss: usize) -> f64 {
         let Some(t) = self.trial.as_ref().filter(|t| t.stages.casting && t.boss == boss) else {
@@ -44,11 +61,15 @@ impl Battle {
         }
     }
 
-    /// It takes its poison with it.
     pub(super) fn water_drains(&mut self) -> Vec<ResolvedEffect> {
         let Some(t) = self.trial.as_mut() else { return Vec::new() };
         t.stages.water = Water { rises_at: self.tick_count + t.stages.tune.water_rise_ticks, ..Default::default() };
-        if !trials::floods(&self.fighters[t.boss].boss_kind) {
+        self.poison_washes_out()
+    }
+
+    /// Answered or not, a wave that has come down takes the boss's poison back with it. Nothing else ends it.
+    pub(super) fn poison_washes_out(&mut self) -> Vec<ResolvedEffect> {
+        if !self.trial.as_ref().is_some_and(|t| trials::floods(&self.fighters[t.boss].boss_kind)) {
             return Vec::new();
         }
         let heroes: Vec<usize> = (0..self.fighters.len()).filter(|i| self.fighters[*i].kind == CombatantKind::Player).collect();
@@ -61,6 +82,11 @@ impl Battle {
         let able = self.able();
         let Some(t) = self.trial.as_mut() else { return };
         if !trials::floods(&self.fighters[t.boss].boss_kind) || self.ended {
+            return;
+        }
+        // Over their heads already, and a guard is for something else.
+        if t.open.as_ref().is_some_and(|o| o.row.watch == Watch::Sinks) {
+            t.stages.water.rises_at = now + t.stages.tune.water_rise_ticks;
             return;
         }
         let (all_guard, tune) = (!able.is_empty() && able.iter().all(|h| t.stance.contains(h)), &t.stages.tune);
@@ -143,5 +169,58 @@ impl Battle {
             events.push(Event::Resolved(self.trial_words(boss, None, effects)));
             self.check_terminal(events);
         }
+    }
+
+    pub(super) fn go_under(&self, watch: Watch) -> Dive {
+        let Some(s) = self.trial.as_ref().map(|t| &t.stages).filter(|_| watch == Watch::Sinks) else {
+            return Dive::default();
+        };
+        Dive { bottom: s.tune.deep_least + s.water.deep, down: HashMap::new() }
+    }
+
+    fn dive(&self) -> Option<&Dive> {
+        let o = self.trial.as_ref()?.open.as_ref()?;
+        (o.row.watch == Watch::Sinks).then_some(&o.dive)
+    }
+
+    /// Whose blow passes over the boss.
+    pub(super) fn too_far_up(&self) -> bool {
+        let hero = self.active_actor.filter(|a| self.fighters[*a].kind == CombatantKind::Player);
+        hero.zip(self.dive()).is_some_and(|(h, d)| !d.reached(h))
+    }
+
+    pub(super) fn at_the_bottom(&self, hero: usize) -> bool {
+        self.dive().is_some_and(|d| d.reached(hero))
+    }
+
+    /// Everybody's bar, the boss's too.
+    pub(super) fn under_slow(&self) -> f64 {
+        self.dive().and(self.trial.as_ref()).map_or(1.0, |t| t.stages.tune.under_slow)
+    }
+
+    pub(super) fn sink_or_float(&mut self) {
+        if self.dive().is_none() {
+            return;
+        }
+        let able = self.able();
+        let Some(t) = self.trial.as_mut() else { return };
+        let (sinks, floats) = (1.0 / t.stages.tune.sink_ticks as f64, 1.0 / t.stages.tune.float_ticks as f64);
+        let Some(o) = t.open.as_mut() else { return };
+        let bottom = f64::from(o.dive.bottom);
+        for h in able {
+            let d = o.dive.down.entry(h).or_default();
+            *d = (*d + if t.stance.contains(&h) { sinks } else { -floats }).clamp(0.0, bottom);
+        }
+    }
+
+    /// Never more than those still up could strike.
+    pub(super) fn deep_blows(&self, standing: usize) -> f64 {
+        let Some(tune) = self.trial.as_ref().map(|t| &t.stages.tune) else { return 1.0 };
+        if standing <= 1 { f64::from(tune.lone_deep_blows) } else { (standing as f64 * tune.deep_blows_per_hero).ceil() }
+    }
+
+    pub(super) fn drowns(&mut self, heroes: Vec<usize>, dearer: f64, most: f64) -> Vec<ResolvedEffect> {
+        let share = self.trial.as_ref().map_or(0.0, |t| t.stages.tune.drown_hit);
+        heroes.into_iter().flat_map(|h| self.trial_hit(h, (share * dearer).min(most))).collect()
     }
 }
