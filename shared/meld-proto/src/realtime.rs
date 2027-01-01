@@ -2797,6 +2797,34 @@ pub mod tactics {
     }
 }
 
+// ---------------------------------------------------------------- supplies ---
+
+/// What each item really does (UX-50). [`crate::consumables`] says what kind of thing an item
+/// is; how much is balance's, which the client does not have.
+pub mod supplies {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Supply {
+        /// A [`crate::consumables::CONSUMABLES`] key.
+        pub key: String,
+        /// Its effect with its numbers: "Heals 40% of max HP".
+        pub effect: String,
+        /// The share of their max HP a hero gets from it at once, healed or stood back up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hp_share: Option<f64>,
+    }
+
+    /// S2C. Every item, once after connecting.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Known {
+        pub supplies: Vec<Supply>,
+    }
+    impl Message for Known {
+        const TYPE: &'static str = "supplies.known";
+    }
+}
+
 // -------------------------------------------------------------------- lobby ---
 
 /// A co-op group (SOC-1): up to four players who form up by code or by invitation, ready

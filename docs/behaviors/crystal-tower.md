@@ -13,7 +13,8 @@ thins for whoever walks behind it.
 - **Fighting:** how the turn bar, heavy blows, the five orders, rows, weaknesses, good blows and
   dying work, then the trapped rooms.
 - **Conditions:** what each one does, the badge it wears in a fight, and what lifts it.
-- **Supplies**, **Materials**, **Classes:** everything in those registries, under headings.
+- **Supplies**, **Materials**, **Classes:** everything in those registries, under headings. A supply
+  says what it does in numbers (`UX-50`).
 - **Bestiary:** what this account has killed.
 
 A page reads the registry that owns a thing, so a new potion or material is in the library the day

@@ -404,7 +404,7 @@ pub(crate) fn render_delve_shop(
     mut commands: Commands,
     dungeon: Res<world_render::DungeonSceneRes>,
     (pick, spin, bag): (Res<CounterPick>, Res<CounterState>, Res<RunBackpack>),
-    wa: Option<Res<WorldAssets>>,
+    (wa, roster): (Option<Res<WorldAssets>>, Res<crate::PartyRoster>),
     (existing, lists): (Query<Entity, With<DelveShopRoot>>, Query<&ScrollPosition, With<CounterList>>),
     (mut shown, mut was): (Local<Option<u64>>, Local<Vec<String>>),
 ) {
@@ -428,7 +428,7 @@ pub(crate) fn render_delve_shop(
     let scrolled = lists.iter().next().filter(|_| *was == view.side()).cloned().unwrap_or_default();
     *was = view.side();
     commands.spawn((DelveShopRoot, GlobalZIndex(60), crate::counter_panel::stage())).with_children(|stage| {
-        crate::counter_panel::draw(stage, &view, &pick, scrolled, wa.as_deref());
+        crate::counter_panel::draw(stage, &view, &pick, scrolled, &roster, wa.as_deref());
     });
 }
 
@@ -450,7 +450,7 @@ mod tests {
         let rest = ShopRow { verb: "Rest".into(), about: "A bed.".into(), ..row(INN_REST, 300) };
         let v = delve_counter(&stock(Keeper::Apothecary, 30, 0, vec![row("bloom_salve", 31), row("waking_salt", 30), rest]), &CounterState::default());
         assert!(!v.rows[0].enabled && v.rows[0].blocked.contains("1 chits short"));
-        assert!(v.rows[1].enabled && v.rows[1].name == "Waking Salt" && v.rows[1].unit_price == 30);
+        assert!(v.rows[1].enabled && v.rows[1].name == "Soul Urn" && v.rows[1].unit_price == 30);
         assert_eq!((v.rows[2].name.as_str(), v.rows[2].verb.as_str()), ("Rest at the inn", "Rest"));
         assert!(v.rows.iter().all(|r| !r.describe[0].is_empty()), "a thing that does not say what it does");
     }
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(v.rows.iter().map(|r| (r.key.as_str(), r.name.as_str(), r.max_qty)).collect::<Vec<_>>(), [("1", "Bloom Salve", 2), ("2", "Eye of the Bog Stinger", 1)]);
         let v = delve_counter(&shop, &CounterState { taking: true, ..default() });
         assert_eq!(v.nav.iter().map(|t| (t.label.as_str(), t.on)).collect::<Vec<_>>(), [("Put in", false), ("Take out", true)]);
-        assert_eq!(v.rows.iter().map(|r| (r.key.as_str(), r.name.as_str(), r.max_qty)).collect::<Vec<_>>(), [("1", "Bloom Herb", 10), ("2", "Waking Salt", 1)]);
+        assert_eq!(v.rows.iter().map(|r| (r.key.as_str(), r.name.as_str(), r.max_qty)).collect::<Vec<_>>(), [("1", "Bloom Herb", 10), ("2", "Soul Urn", 1)]);
         assert!(!v.rows[0].describe[0].is_empty() && !v.rows[1].enabled && v.rows[1].blocked == "15 chits short");
     }
 

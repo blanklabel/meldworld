@@ -162,6 +162,12 @@ Last City runs. GDD §7's rule holds — NPCs do not sell the *best gear*; they 
 basics, labour, and second chances. Any further NPC chits cost is a new sink and
 must be added to this table.
 
+**Items say what they do** (`UX-50`). Wherever the game describes an item (the shops in town and in a
+delve, the recipe book, the Crystal Tower, the menu's Items page, the item list in a fight) it says
+what the item really does, with its numbers: how much it heals, whether it revives somebody and with
+how much HP, and whether it works only in a fight. While there is a party it also says the HP each
+hero would get. The numbers come from balance by way of the server (`supplies.known`).
+
 **On K3 and world potion drops.** A felled encounter also drops a potion at
 `[loot] potion_drop_chance`, band-capped to the depth and leaning to the strongest it allows (see
 [world-generation.md](world-generation.md) Loot Rarity Banding), which softens K3

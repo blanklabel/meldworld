@@ -2002,6 +2002,8 @@ pub(crate) struct CounterRow {
     pub(crate) enabled: bool,
     pub(crate) current: bool,
     pub(crate) describe: Vec<String>,
+    /// The item it is, whose real effect is written over the description.
+    pub(crate) supply: Option<&'static str>,
     /// What it is made of: the kind, how many are in the Vault, how many it takes.
     pub(crate) needs: Vec<(String, i32, i32)>,
     pub(crate) pays: Vec<(String, i64)>,
@@ -2036,8 +2038,10 @@ impl CounterRow {
         self.art = Some(art);
         self
     }
-    pub(crate) fn item(self, kind: impl Into<String>) -> Self {
-        self.of(Art::Item(kind.into()))
+    pub(crate) fn item(mut self, kind: impl Into<String>) -> Self {
+        let kind = kind.into();
+        self.supply = meld_proto::consumables::consumable(&kind).map(|c| c.key);
+        self.of(Art::Item(kind))
     }
     pub(crate) fn under(mut self, section: Option<(String, Option<Art>)>) -> Self {
         self.section = section;
@@ -5323,7 +5327,7 @@ pub(crate) fn render_counter_panel(
     bestiary: Res<BestiaryData>,
     mut pick: ResMut<CounterPick>,
     wa: Option<Res<WorldAssets>>,
-    (old, lists): (Query<Entity, With<CounterPanel>>, Query<&ScrollPosition, With<CounterList>>),
+    (old, lists, roster): (Query<Entity, With<CounterPanel>>, Query<&ScrollPosition, With<CounterList>>, Res<PartyRoster>),
     root_q: Query<Entity, With<CityRoot>>,
     mut shown: Local<Vec<String>>,
 ) {
@@ -5364,7 +5368,7 @@ pub(crate) fn render_counter_panel(
     let Ok(root) = root_q.single() else { return };
     commands.entity(root).with_children(|p| {
         p.spawn((CounterPanel, crate::counter_panel::stage())).with_children(|stage| {
-            crate::counter_panel::draw(stage, &view, &pick, scrolled, wa.as_deref());
+            crate::counter_panel::draw(stage, &view, &pick, scrolled, &roster, wa.as_deref());
         });
     });
 }
