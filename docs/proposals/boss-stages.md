@@ -1,7 +1,7 @@
 # Boss stages: every boss does more than one thing
 
 > **Status: proposal (DG-196).** Built so far: the Briar Lord (DG-197), the Weeping Colossus
-> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198), the Sepulcher (DG-213) and the Hollow Bishop (DG-214), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
+> (DG-207), the Gloamhound (DG-209), Rustfang (DG-210), the Choirmother (DG-211), the Pyrewarden (DG-212), the Ashen Leviathan (DG-198), the Sepulcher (DG-213), the Hollow Bishop (DG-214) and Ironmaw (DG-215), whose rules are in [`dungeons.md`](../behaviors/dungeons.md). It sits on the trials in
 > [`boss-trials.md`](boss-trials.md) and the themed wind-ups of DG-195. The parts for Termina,
 > Nestiph, Slake and Ometus are first drafts for EB-2 to EB-5.
 
@@ -30,6 +30,8 @@ levels and gear). *Learns* ignores each move the first time it meets it.
 | | in stages | 79 won, 1:31 | 61 won, 2:41 | 0 won |
 | Hollow Bishop, floor 6 | before | 80 won, 0:59 | 80 won, 1:02 | 51 won |
 | | in stages | 80 won, 1:40 | 72 won, 1:51 | 8 won |
+| Ironmaw, floor 8 | before | 80 won, 0:32 | 80 won, 0:42 | 71 won |
+| | in stages | 80 won, 1:01 | 53 won, 1:35 | 18 won |
 
 ## The shape of every fight
 

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use meld_client::hd2d::{CharSprite, CharacterFrames, SPRITE_QUAD_HEIGHT};
 use meld_client::net::CombatantView;
 use meld_proto::bosses::remembered_as;
-use meld_proto::trials::{built_on, builds, look_on, stages_of, Built, GRIEF_TOKEN, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN, WEPT_TOKEN};
+use meld_proto::trials::{built_on, builds, look_on, stages_of, Built, DISARMED_TOKEN, GRIEF_TOKEN, ROSE_TOKEN, SHOWING_TOKEN, STAGE_TOKEN, WEPT_TOKEN};
 
 use crate::battle::{BattleActor, Dissolving, SpriteQuad};
 use crate::battle_fx::BattleFx;
@@ -21,6 +21,7 @@ const PLATES: usize = 3;
 const CHANGE: f32 = 2.4;
 const ROSE: &str = "bosses/briarlord_iron/rose.png";
 const TEAR: &str = "bosses/weepingcolossus_rain/tear.png";
+const NO_WEAPON: &str = "bosses/ironmaw_poles/gone.png";
 /// Its 24 pixels at the sprites' own 32 to a world unit.
 const GROWN: f32 = 24.0 / 32.0 / SPRITE_QUAD_HEIGHT;
 
@@ -57,6 +58,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("ember") => [Cue::FireOut, Cue::Howl],
         Some("vigil") => [Cue::Hush, Cue::HushLift],
         Some("bowl") => [Cue::Goblet, Cue::Gulp],
+        Some("poles") => [Cue::PlatesLock, Cue::PlatesClang],
+        Some("mane") => [Cue::FireFlare, Cue::JawsStrain],
         Some("bare") => [Cue::PlatesLock, Cue::PlatesFall],
         Some("welded") => [Cue::FireWhoosh, Cue::PlatesClang],
         Some("unlit") => [Cue::FireWhoosh, Cue::FireOut],
@@ -222,7 +225,8 @@ pub(crate) fn wear_the_look(
     }
 }
 
-/// What a boss leaves on a hero, drawn beside them: a rose, or a tear for one it grieves for.
+/// What a boss leaves on a hero, drawn beside them: a rose, a tear for one it grieves for, or the
+/// shape of the weapon it took.
 #[derive(Component)]
 pub(crate) struct Left {
     on: String,
@@ -232,11 +236,15 @@ pub(crate) struct Left {
 
 /// With where it stands: a rose at their feet, and a tear by their head, clear of the command wheel.
 const LEAVES: &[(&str, &str, Cue, Vec2)] =
-    &[(ROSE_TOKEN, ROSE, Cue::PlateHit, Vec2::new(-0.72, 0.0)), (WEPT_TOKEN, TEAR, Cue::WaterDrop, Vec2::new(0.62, 0.95))];
+    &[
+        (ROSE_TOKEN, ROSE, Cue::PlateHit, Vec2::new(-0.72, 0.0)),
+        (WEPT_TOKEN, TEAR, Cue::WaterDrop, Vec2::new(0.62, 0.95)),
+        (DISARMED_TOKEN, NO_WEAPON, Cue::JawsStrain, Vec2::new(0.52, 1.30)),
+    ];
 
 /// Lit from inside, or it is brown in the dark.
-fn golden(wa: &WorldAssets) -> StandardMaterial {
-    StandardMaterial { emissive: LinearRgba::rgb(1.6, 1.5, 1.3), ..meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(TEAR)) }
+fn golden(wa: &WorldAssets, picture: &'static str) -> StandardMaterial {
+    StandardMaterial { emissive: LinearRgba::rgb(1.6, 1.5, 1.3), ..meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(picture)) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -269,7 +277,7 @@ pub(crate) fn grow_what_it_left(
         for (e, actor) in actors.iter().filter(|(_, a)| wears(&a.id, token) && !grown.contains(&(a.id.clone(), token))) {
             sfx.play(cue);
             let mat = mats.add(match picture {
-                TEAR => golden(&wa),
+                TEAR | NO_WEAPON => golden(&wa, picture),
                 _ => meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(picture)),
             });
             commands.entity(e).with_children(|p| {
@@ -335,7 +343,7 @@ pub(crate) fn shed_tears(
     }
     let Some((body, _)) = bodies.iter().find(|(_, q)| q.id == him.id) else { return };
     for k in (0..n).filter(|k| !shed.contains(k)) {
-        let mat = mats.add(golden(&wa));
+        let mat = mats.add(golden(&wa, TEAR));
         commands.entity(body).with_child((
             Tear(k),
             Mesh3d(wa.sprite_quad.clone()),

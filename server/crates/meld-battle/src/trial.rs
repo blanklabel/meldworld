@@ -69,6 +69,8 @@ pub(super) struct Open {
     pub(super) dig: burial::Dig,
     pub(super) hunt: gloam::Hunt,
     pub(super) bowl: congregation::Bowl,
+    pub(super) pull: magnet::Pull,
+    pub(super) throws: magnet::Throws,
     pub(super) reach: scrap::Reach,
     pub(super) fire: cinders::Fire,
     pub(super) dive: worm::Dive,
@@ -299,7 +301,7 @@ impl Battle {
             if self.enfolded(i) {
                 return 0.0;
             }
-            (1.0 + t.tune.grudge_wrath * held) * self.acts_softer(t) * self.dying_power(t.boss) * self.grief_power(t.boss) * self.built_power(t.boss) * self.dead_power(t.boss) * self.prayer_power(t.boss)
+            (1.0 + t.tune.grudge_wrath * held) * self.acts_softer(t) * self.dying_power(t.boss) * self.grief_power(t.boss) * self.built_power(t.boss) * self.dead_power(t.boss) * self.prayer_power(t.boss) * self.metal_power(t.boss)
         } else if self.is_ghost(i) {
             0.0
         } else if self.kneels(i) {
@@ -534,6 +536,8 @@ impl Battle {
             | Watch::Prey
             | Watch::Kneels
             | Watch::Collects
+            | Watch::Poles
+            | Watch::Spikes
             | Watch::Reach
             | Watch::Verse
             | Watch::Passed
@@ -575,6 +579,10 @@ impl Battle {
             if counts {
                 *o.braced.entry(i).or_default() |= guards;
             }
+        }
+        self.swings_at_the_pull(i, guards, landed && strikes);
+        if watch == Watch::Brace && braced && landed && strikes {
+            res.effects.extend(self.shake_the_mane(boss));
         }
         self.pass_lights();
         if hurts > 0.0 {
@@ -785,7 +793,10 @@ impl Battle {
         let hands = self.point(row, &able, mark, &t_stages);
         let dig = self.dig(row.watch);
         let bowl = self.pour(row.watch, &able);
+        let (pull, throws) = (self.draw_together(row.watch, &able), self.bristle(row.watch, &able));
         let (mark, window) = match row.watch {
+            Watch::Poles => (pull.ends.first().copied(), t_stages.poles_ticks + t_stages.poles_again_ticks * u64::from(t_stages.poles_bounces) + 1),
+            Watch::Spikes => (throws.shots.first().copied(), t_stages.spikes_first_ticks + t_stages.spikes_gap_ticks * throws.of as u64 + 1),
             Watch::Collects => (None, (bowl.at - bowl.from) * bowl.reaches.len().max(1) as u64 + 1),
             Watch::Volley => (hands.shots.first().copied(), t_stages.volley_first_ticks * hands.shots.len() as u64),
             _ => (mark, window),
@@ -846,6 +857,8 @@ impl Battle {
             dig,
             hunt: gloam::Hunt::begin(now),
             bowl,
+            pull,
+            throws,
             reach: scrap::Reach::begin(now),
             fire: cinders::Fire::begin(now, t_stages.fire_first_ticks),
             dive: worm::Dive::default(),
@@ -868,6 +881,7 @@ impl Battle {
             t.stages.storm.broken = false;
             t.open = Some(open);
         }
+        effects.extend(self.pull_metal(boss));
         let kept = self.boss_tempo().map_or(0.0, |_| self.trial.as_ref().map_or(0.0, |t| t.tune.opens_charged));
         self.reset_gauge(boss);
         self.fighters[boss].gauge = kept;
@@ -999,6 +1013,8 @@ impl Battle {
         self.stir_the_graves(events);
         self.thin_the_flock(events);
         self.pass_the_bowl(events);
+        self.they_meet(events);
+        self.let_fly(events);
         self.hold_the_stage();
         self.open_the_stage();
         self.turn_the_stage(events);
@@ -1015,7 +1031,8 @@ impl Battle {
         let burrows = row.watch == Watch::Burrows;
         let (dug, driven_out) = if burrows { self.dug_out(o) } else { (false, false) };
         let drained = row.watch == Watch::Collects && o.bowl.reaches.is_empty();
-        let over = gorged || none_left || spent || dug || drained || o.hunt.over || o.reach.over(&t.stages.tune) || o.fire.over(&t.stages.tune) || o.dive.over || self.tick_count >= o.ends_at;
+        let thrown = row.watch == Watch::Spikes && o.throws.shots.is_empty();
+        let over = thrown || o.pull.met.is_some() || gorged || none_left || spent || dug || drained || o.hunt.over || o.reach.over(&t.stages.tune) || o.fire.over(&t.stages.tune) || o.dive.over || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
         let up = self.fighters.iter().filter(here).filter(|f| f.fade.is_none()).count();
@@ -1060,6 +1077,8 @@ impl Battle {
             Watch::Burrows => driven_out,
             Watch::Kneels => !o.bodies.iter().any(|b| self.kneels(*b)),
             Watch::Collects => drained && o.bowl.drank == 0,
+            Watch::Poles => o.pull.met == Some(true),
+            Watch::Spikes => thrown && o.throws.landed == 0,
             Watch::Body | Watch::Haunted => o.bodies.iter().all(|b| {
                 let f = &self.fighters[*b];
                 !f.alive || f.fade.is_some()
@@ -1076,7 +1095,7 @@ impl Battle {
             || self.a_hand_is_lost(o)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
             || self.fighters[boss].fade.is_some()
-            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Burrows | Watch::Prey | Watch::Passed | Watch::Under)).is_some_and(|m| {
+            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Burrows | Watch::Prey | Watch::Poles | Watch::Spikes | Watch::Passed | Watch::Under)).is_some_and(|m| {
                 let f = &self.fighters[m];
                 let helpless = match row.watch {
                     Watch::Marked | Watch::Brace | Watch::Wavers => !self.can_answer(m),
@@ -1132,6 +1151,7 @@ impl Battle {
             }
             let mut effects = vec![self.trial_effect(boss, "trial_answered")];
             effects.extend(fallen);
+            effects.extend(self.all_falls_out());
             let line = trials::fill(row.answered_text, &self.name_of(o.mark));
             Some(self.trial_words(boss, Some(line), effects))
         } else if void {
@@ -1142,6 +1162,7 @@ impl Battle {
             let mut effects = vec![self.trial_effect(boss, "trial_missed")];
             effects.extend(fallen);
             effects.extend(self.pay_for(boss, &o));
+            effects.extend(self.pull_metal(boss));
             if let Some(t) = self.trial.as_mut() {
                 t.grudge = (t.grudge + u32::from(!row.watch.forgives())).min(t.tune.grudge_max);
                 t.next_at = self.tick_count + t.tune.again_ticks;
@@ -1300,6 +1321,7 @@ impl Battle {
         if self.trial.as_ref().is_some_and(|t| t.boss == boss) {
             effects.extend(self.close_the_graves());
             effects.extend(self.flock_falls());
+            effects.extend(self.all_falls_out());
         }
         effects
     }
@@ -1387,6 +1409,12 @@ impl Battle {
         for i in &t.stages.flock.kneeling {
             wanted.entry(*i).or_default().push(trials::KNEELS_TOKEN.to_string());
         }
+        for taken in &t.stages.mane.held {
+            let on = wanted.entry(taken.of).or_default();
+            if self.is_disarmed(taken.of) && !on.iter().any(|s| s == trials::DISARMED_TOKEN) {
+                on.push(trials::DISARMED_TOKEN.to_string());
+            }
+        }
         let lip = t.open.as_ref().and_then(|o| o.bowl.at_the_lip());
         let asked = lip.filter(|i| fighters[*i].kind == CombatantKind::Player);
         if let Some(h) = asked {
@@ -1423,6 +1451,8 @@ impl Battle {
                     let left = o.bodies.iter().filter(|b| self.kneels(**b)).count();
                     Some((left as f64 / o.bodies.len().max(1) as f64, None))
                 }
+                Watch::Spikes => Some((o.throws.shots.len() as f64 / o.throws.of.max(1) as f64, None)),
+                Watch::Poles => None,
                 Watch::Collects => Some((o.bowl.reaches.len() as f64 / o.bowl.of.max(1) as f64, None)),
                 Watch::Passed => Some((to_go(o.fire.been as f64, t.stages.tune.fire_jumps as f64).0, None)),
                 Watch::Both => Some((to_go(o.done, self.both_wants(o)).0, None)),
@@ -1488,6 +1518,8 @@ impl Battle {
                 Watch::Prey if turned => (o.hunt.from, o.hunt.hangs_until),
                 Watch::Prey => (o.hunt.from, o.turns_at),
                 Watch::Collects => (o.bowl.from, o.bowl.at),
+                Watch::Poles => (o.pull.from, o.pull.at),
+                Watch::Spikes => (o.throws.from, o.throws.at),
                 Watch::Passed => (o.fire.from, o.fire.at),
                 Watch::Under => (o.dive.from, o.turns_at),
                 Watch::Inhale if o.draw.full => (o.draw.from, o.ends_at),
@@ -1506,6 +1538,14 @@ impl Battle {
             }
             for (hero, token) in o.hands.worn(o).into_iter().chain(self.chain_wears(o, |i| t.stance.contains(&i))) {
                 wanted.entry(hero).or_default().push(token.to_string());
+            }
+            if let Some(h) = o.pull.called() {
+                wanted.entry(h).or_default().push(trials::CALLED_TOKEN.to_string());
+            }
+            if o.row.watch == Watch::Spikes {
+                for h in o.throws.passed(&self.able()) {
+                    wanted.entry(h).or_default().push(trials::PASSED_TOKEN.to_string());
+                }
             }
             let first = t.stages.flock.kneeling.first().copied().filter(|_| o.row.watch == Watch::Kneels);
             if let Some(b) = o.bare.or(o.dig.place).or(first).or(lip.filter(|_| asked.is_none())) {
@@ -1537,6 +1577,8 @@ impl Battle {
                 | Watch::Burrows
                 | Watch::Prey
                 | Watch::Collects
+                | Watch::Poles
+                | Watch::Spikes
                 | Watch::Passed
                 | Watch::Both
                 | Watch::Under

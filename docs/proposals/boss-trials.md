@@ -89,7 +89,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **hollowbishop** | `Silence`: no blow, no skill, nothing thrown | Acts | | 12% per sound to whoever made it, to 35% |
 | **hollowbishop**, second stage | `Kneels`: strike each Penitent to its feet, or leave them praying | Acts | | Nothing; they pray on |
 | **hollowbishop**, third stage | `Collects`: strike each one before he drinks it, and guard if he asks for you | Acts | yes | Each one drunk makes his next spell bigger; 30% to a hero he drinks from |
-| **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 40% |
+| **ironmaw** | `Brace`: strike while the held hero guards | Acts | yes | 8% to the held hero each boss turn, then 10% |
+| **ironmaw**, second stage | `Poles`: two heroes are drawn together; one guards and the other has just struck | Acts | no | 22% to both, and it takes something more |
+| **ironmaw**, third stage | `Spikes`: guard as the needle meant for you comes | Acts | no | 18% for each one not caught |
 | **weepingcolossus** | `Timing`: guard while it is shut, strike when the light shows | Acts | while shut | 18% to all |
 | **weepingcolossus**, second stage | `Chained`: each of the two tied heroes strikes while the other guards | Acts | yes | 28% to both |
 | **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
@@ -245,7 +247,7 @@ No new messages. Tokens ride `statuses`:
   | Pyrewarden | Heat haze and embers, more for every blow he is fed. Then the fire is on a hero and flies to the next; at the last a line of blue runs to him and one of orange to the hero who burns as he does | |
   | Sepulcher | Moonlight and rising mist. Lit green, the words lie down flat and sit up again; dug up, they stand in earth with something going about under them | |
   | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him. Later the words go down on their knees by candlelight, and are drawn down into his bowl | |
-  | Ironmaw | Teeth close in from above and below | They snap shut |
+  | Ironmaw | Teeth close in from above and below. Later the words are needles, half drawn to each of two heroes, and then a mane of hot ones that it throws | They snap shut |
   | Weeping Colossus | The edges of the picture fold in. In the rain the words are strung on a chain between two heroes; split with light, stone wings close round one | |
   | Miredrowned | Water climbs the screen | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |

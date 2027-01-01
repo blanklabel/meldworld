@@ -18,6 +18,7 @@ use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, P
 mod burial;
 mod gloam;
 mod congregation;
+mod magnet;
 mod scrap;
 mod choir;
 mod cinders;
@@ -117,6 +118,8 @@ pub(crate) enum Kind {
     Burrow,
     Kneel,
     Bowl,
+    Pole,
+    Spike,
     Eyes = 30,
     Prey = 31,
     Reach = 32,
@@ -490,6 +493,30 @@ pub(crate) const ROWS: &[Row] = &[
         missed: Cue::JawsCrunch,
     },
     Row {
+        boss: "ironmaw",
+        row: 1,
+        kind: Kind::Pole,
+        hold: 1.0,
+        opens: Cue::PlatesLock,
+        turns: Some(Cue::PlateHit),
+        bed: None,
+        hit: None,
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesClang,
+    },
+    Row {
+        boss: "ironmaw",
+        row: 2,
+        kind: Kind::Spike,
+        hold: 1.0,
+        opens: Cue::PlatesClang,
+        turns: Some(Cue::JawsStrain),
+        bed: None,
+        hit: Some(Cue::HitPierce),
+        answered: Cue::PlatesFall,
+        missed: Cue::FireFlare,
+    },
+    Row {
         boss: "weepingcolossus",
         row: 0,
         kind: Kind::Fold,
@@ -830,8 +857,8 @@ struct Piece {
 impl Show {
     fn crowded(&self, stage: &Stage) -> bool {
         match self.row.kind {
-            // Its stones move the camera back and it goes below the floor, so where it stands says nothing.
-            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl => self.others > 0,
+            // Stones, a dive or its own size move the camera, so where it stands says nothing.
+            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl | Kind::Pole | Kind::Spike => self.others > 0,
             _ => stage.surrounded(),
         }
     }
@@ -1016,7 +1043,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Passed | Watch::Under)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Spikes | Watch::Passed | Watch::Under)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -1398,6 +1425,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Prey => gloam::prey(&scene, page),
         Kind::Kneel => congregation::kneel(&scene, page),
         Kind::Bowl => congregation::bowl(&scene, page),
+        Kind::Pole => magnet::poles(&scene, page),
+        Kind::Spike => magnet::spikes(&scene, page),
         Kind::Reach => scrap::reach(&scene, page),
         Kind::Duet => choir::duet(&scene, page),
         Kind::Verse => choir::verse(&scene, page),

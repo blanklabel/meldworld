@@ -47,6 +47,8 @@ const KIND_EYES:   f32 = 30.0;
 const KIND_PREY:   f32 = 31.0;
 const KIND_KNEEL:  f32 = 26.0;
 const KIND_BOWL:   f32 = 27.0;
+const KIND_POLE:   f32 = 28.0;
+const KIND_SPIKE:  f32 = 29.0;
 const KIND_REACH:  f32 = 32.0;
 const KIND_DUET:   f32 = 33.0;
 const KIND_VERSE:  f32 = 34.0;
@@ -363,6 +365,22 @@ fn skin(kind: f32, in: Out, d: f32, slope: f32) -> Skin {
         s.rgb = mix(vec3<f32>(1.35, 0.86, 0.74), vec3<f32>(1.5, 0.10, 0.16), runs * (0.55 + 0.45 * v)) * (1.0 + slope * 0.5) + vec3<f32>(0.7, 0.45, 0.45) * wet;
         s.rgb = mix(s.rgb, vec3<f32>(1.10, 1.0, 0.94), w);
         s.rim = vec3<f32>(0.12, 0.01, 0.03);
+    } else if (kind == KIND_POLE) {
+        // Painted steel, blue for one pole and red for the other, chipped along the edges.
+        let paint = mix(vec3<f32>(1.25, 0.20, 0.16), vec3<f32>(0.20, 0.48, 1.35), w);
+        let glow = mix(vec3<f32>(2.7, 1.0, 0.75), vec3<f32>(0.95, 1.7, 2.9), w);
+        let chip = smoothstep(0.62, 0.70, grain + (1.0 - smoothstep(0.0, 0.07, d)) * 0.25);
+        let steel = vec3<f32>(0.80, 0.84, 0.92) * (0.70 + grain * 0.45);
+        s.rgb = mix(paint * (0.86 + grain * 0.25), steel, chip) * (1.0 + slope * 0.7);
+        s.rgb = mix(s.rgb, glow, v * smoothstep(0.03, 0.14, d) * 0.75);
+        s.rim = mix(vec3<f32>(0.15, 0.02, 0.02), vec3<f32>(0.02, 0.05, 0.17), w);
+    } else if (kind == KIND_SPIKE) {
+        // Iron straight out of the fire: hot at the top, black at the foot.
+        let hot = 1.0 - smoothstep(0.18, 0.80, in.at.y + (grain - 0.5) * 0.35);
+        let iron = vec3<f32>(0.62, 0.62, 0.70) * (0.62 + grain * 0.50) * (1.0 + slope * 0.7);
+        s.rgb = mix(iron, mix(vec3<f32>(1.9, 0.42, 0.10), vec3<f32>(3.0, 2.1, 0.85), hot * hot), hot * v);
+        s.rgb = mix(s.rgb, iron * 0.7, w);
+        s.rim = mix(vec3<f32>(0.16, 0.05, 0.02), vec3<f32>(0.03, 0.03, 0.05), w);
     } else if (kind == KIND_CRAWL || kind == KIND_GATHER) {
         let wet = smoothstep(0.30, 0.42, in.at.y) * (1.0 - smoothstep(0.42, 0.56, in.at.y));
         s.rgb = vec3<f32>(0.98, 1.02, 0.96) * (0.94 + 0.10 * grain) + vec3<f32>(0.55) * wet;
