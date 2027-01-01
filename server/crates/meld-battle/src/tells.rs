@@ -190,8 +190,9 @@ impl Battle {
             return res;
         }
         self.landing = (!fights_as_he_always_did(&self.fighters[i].boss_kind)).then_some(w);
+        self.landing_by = self.landing.map(|_| i);
         let mut res = self.resolve_ability(i, w.ability, w.aim, events);
-        self.landing = None;
+        (self.landing, self.landing_by) = (None, None);
         if w.tell == Some(Tell::Jaws) && !w.boss && self.fighters[i].alive && self.met_only_guards(&res) {
             self.fighters[i].staggered = true;
             let open = self.mark(i, "staggered");

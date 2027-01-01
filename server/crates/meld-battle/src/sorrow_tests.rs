@@ -93,7 +93,8 @@ fn what_one_end_takes_both_take_and_care_and_a_guard_reach_both() {
     let before = [x, y, free].map(|i| battle.fighters[i].hp);
     battle.apply_typed_damage(x, 100, DamageType::None);
     let lost = |b: &Battle| [(x, 0), (y, 1), (free, 2)].map(|(i, n)| before[n] - b.fighters[i].hp);
-    assert_eq!(lost(&battle), [100, (100.0 * b().boss_stages.chain_share) as i32, 0]);
+    let blow = 100.0 * b().boss_trials.acts_softer;
+    assert_eq!(lost(&battle), [blow as i32, (blow * b().boss_stages.chain_share) as i32, 0]);
     battle.active_actor = None;
     battle.apply_heal(y, 1000);
     assert_eq!(lost(&battle), [0, 0, 0]);
