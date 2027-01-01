@@ -12,6 +12,7 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 from functools import cache
 
+import numpy as np
 from make_briarlord_looks import ART, FRAMES, noise, spread
 from make_colossus_looks import Statue, tone
 from make_headstone import png
@@ -241,6 +242,37 @@ def sweet():
     return s
 
 
+BILL = """
+..kkkkkkkkkkk...
+.kpppppppppppk..
+.kwwwwwwwwwwwpk.
+..kwiiiiwwiiwpk.
+..kwwwwwwwwwwpk.
+..k111111w111pk.
+..kwwwwwwwwwwpk.
+..k222222w222pk.
+..kwwwwwwwwwwpk.
+..k333333w333pk.
+..kwwwwwwwwwwpk.
+..kwwwwwwwwsspk.
+.kwwwwwwwwwsspk.
+kpppppppppppkk..
+.kkkkkkkkkkkk...
+""".split()
+INK = {"k": (58, 34, 26), "p": (206, 176, 128), "w": (246, 230, 190), "i": (96, 62, 46), "s": (200, 26, 40)}
+
+
+def bill(had):
+    """What somebody has had: a line of it in red for each."""
+    out = np.zeros((24, 24, 4), np.uint8)
+    for y, row in enumerate(BILL):
+        for x, c in enumerate(row):
+            if c != ".":
+                rgb = INK["s" if int(c) <= had else "w"] if c.isdigit() else INK[c]
+                out[y + 4, x + 4] = (*rgb, 255)
+    return out
+
+
 DISHES = {"roast": roast, "goblet": goblet, "sweet": sweet}
 LOOKS = [None, "candlelit", "flushed", "porcelain", "starving"]
 # Where each starts on him, across and up from the floor, and what runs ahead of it.
@@ -250,6 +282,8 @@ FROM = {"candlelit": ((0, 236), LEAF[6]), "flushed": ((0, 196), WINE[5]), "porce
 def dishes(to):
     for name, draw in DISHES.items():
         png(str(to / f"{name}.png"), render(draw(), WAYS["south"]))
+    for had in (1, 2, 3):
+        png(str(to / f"bill_{had}.png"), bill(had))
 
 
 def wears(body, name):

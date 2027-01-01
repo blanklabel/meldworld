@@ -454,6 +454,37 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.42, 0.26, 0.10) * lost,
             ..plain
         },
+        Kind::Dishes => Look {
+            tint: Vec3::new(1.16, 0.90, 0.70).lerp(Vec3::new(0.84, 0.92, 1.08), smooth((near - 0.35) / 0.6)),
+            saturation: mix(0.95, 0.55, near),
+            dark: 0.84,
+            light: mix(0.92, 0.78, near),
+            spot: Vec2::new(0.5, 0.60),
+            radius: 0.48,
+            flare: Vec3::new(0.28, 0.05, 0.03) * lost,
+            ..plain
+        },
+        Kind::Mimic => Look {
+            tint: Vec3::new(0.88, 0.94, 1.12).lerp(Vec3::new(1.14, 0.98, 0.78), m.held),
+            saturation: mix(0.40, 0.80, m.held),
+            dark: 0.84,
+            light: 0.88,
+            spot: boss.lerp(middle, 0.45),
+            radius: 0.50,
+            flare: Vec3::new(0.28, 0.05, 0.05) * lost,
+            ..plain
+        },
+        Kind::Bill => Look {
+            tint: Vec3::new(1.10, 0.94, 0.80),
+            saturation: 0.45,
+            dark: 0.90,
+            light: mix(0.84, 0.66, near),
+            spot: hero,
+            radius: mix(0.44, 0.28, near),
+            spared: 0.9,
+            flare: Vec3::new(0.32, 0.03, 0.03) * lost,
+            ..plain
+        },
         Kind::Vat => Look {
             tint: Vec3::new(1.06, 1.04, 0.72),
             saturation: mix(0.55, 0.35, near),

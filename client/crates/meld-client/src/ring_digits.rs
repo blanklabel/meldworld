@@ -283,7 +283,7 @@ fn place_one(
     digit: &RingDigit,
 ) -> Option<(Vec3, Quat, usize)> {
     let c = battle.view(&digit.id)?;
-    if c.hp <= 0 {
+    if c.hp <= 0 || crate::dining::is_dish(c) {
         return None;
     }
     let (ring, ring_tf) = rings.iter().find(|(r, _)| r.id == digit.id)?;

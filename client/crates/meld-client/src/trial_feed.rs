@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, open_on, ring_on, row_on, Watch, BARE_TOKEN, BURNED_STATUS, CALLED_TOKEN, CAUGHT_STATUS, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOUTH, MOVED_STATUS, PARTED_STATUS, PICKED_UP_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN, DRIVEN_STATUS, ROSE_UP_STATUS};
+use meld_proto::trials::{clock_on, shown_on, CUP, KNIFE, PLATE, is_line_of, open_on, ring_on, row_on, Watch, BARE_TOKEN, BURNED_STATUS, CALLED_TOKEN, CAUGHT_STATUS, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOUTH, MOVED_STATUS, PARTED_STATUS, PICKED_UP_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN, DRIVEN_STATUS, ROSE_UP_STATUS};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -151,6 +151,7 @@ impl TrialFeed {
             })
             .collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
+        now.shows = shown_on(&c.statuses).and_then(|s| [KNIFE, PLATE, CUP].into_iter().find(|k| *k == s));
         now.drunk = status_num(&c.statuses, meld_proto::trials::BOWL_TOKEN) as u32;
         let climbs = open_on(&c.statuses) == Some(Watch::Inhale);
         let ring = ring_on(&c.statuses);
