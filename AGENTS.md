@@ -2617,7 +2617,10 @@ yet and counts for nothing: set it when the condition does what it says. All of 
 
 **A BOSS'S FIGHT CAN HAVE STAGES** (`DG-197`, `trials::STAGES`, `meld_battle::stages`,
 `changing.rs`). Each has its own moves, look, weaknesses and abilities, and the boss keeps attacking
-and casting through all of them. The Briar Lord met again on the Underfold's floors 4 and 6 is
+and casting through all of them. Every boss with moves does (`DG-217`, owner's rule): its bar fills `[boss_trials]
+acts_quicker` as fast and its own blows do `acts_softer`, and `a_boss_attacks_and_casts_around_its_moves`
+holds how often. A power that asks whether a boss is striking asks `strikes`, since a wind-up lands with
+nobody acting. The Briar Lord met again on the Underfold's floors 4 and 6 is
 `briarlord_returned`, never `briarlord`: the Sunken Garden's fight must not change (owner's rule), and
 `the_garden_fight_move_for_move` prints a number that moves if it did. His later looks are drawn by
 `make_briarlord_looks.py`; `MELD_BATTLE=1 MELD_WORDS=briarlord_returned[2|3|4][+showing|+change]` shows them.
