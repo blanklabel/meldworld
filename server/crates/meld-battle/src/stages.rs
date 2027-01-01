@@ -30,6 +30,7 @@ pub(super) struct Stages {
     pub(super) works: parts::Works,
     pub(super) garden: sprouts::Garden,
     pub(super) table: table::Table,
+    pub(super) hours: hours::Hours,
     /// The boss is landing an ability, not a plain blow.
     pub(super) casting: bool,
 }
@@ -41,14 +42,29 @@ impl Stages {
         if n == 3 {
             return self.tune.ends_at.get(self.at).copied();
         }
-        (self.at + 1 < n).then(|| 1.0 - (self.at + 1) as f64 / (n + 1) as f64)
+        let of = if self.gets_up_again() { n - 1 } else { n + 1 };
+        (self.at + 1 < n).then(|| 1.0 - (self.at + 1) as f64 / of as f64)
+    }
+
+    fn gets_up_again(&self) -> bool {
+        self.all.first().is_some_and(|s| trials::gets_up_again(s.boss))
+    }
+
+    /// In the stage it gets up from, which only its health can end.
+    fn is_about_to_fall(&self) -> bool {
+        self.gets_up_again() && self.at + 2 == self.all.len()
+    }
+
+    /// In its last stage a boss that got up asks the first and the last of what it has asked again.
+    pub(super) fn has_got_up(&self) -> bool {
+        self.gets_up_again() && self.is_last()
     }
 
     fn holds(&self) -> Option<f64> {
         if self.all.len() == 3 {
             return self.tune.holds_at.get(self.at).copied();
         }
-        Some(self.ends()? - self.tune.holds_below)
+        Some((self.ends()? - self.tune.holds_below).max(0.0))
     }
 
     pub(super) fn is_last(&self) -> bool {
@@ -56,7 +72,7 @@ impl Stages {
     }
 
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), table: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), table: Default::default(), hours: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -99,7 +115,7 @@ impl Stages {
             out.push(trials::TURNING_TOKEN.to_string());
         } else if self.at + 1 < self.all.len() {
             let near = self.ends().is_some_and(|line| health <= line + self.tune.shows_within);
-            if near || self.moves >= self.tune.ends_after_moves {
+            if near || self.moves >= self.tune.ends_after_moves && !self.is_about_to_fall() {
                 out.push(trials::SHOWING_TOKEN.to_string());
             }
         }
@@ -191,7 +207,7 @@ impl Battle {
         let Some(t) = self.trial.as_ref() else { return };
         let last = t.stages.at + 1 >= t.stages.all.len();
         let share = t.stages.holds().filter(|_| !last).unwrap_or(0.0);
-        let least = i32::from(last && self.will_not_stay_down());
+        let least = i32::from(last && self.will_not_stay_down() || t.stages.is_about_to_fall());
         let boss = t.boss;
         let f = &mut self.fighters[boss];
         f.holds_at = ((f64::from(f.max_hp) * share).ceil() as i32).max(least);
@@ -224,13 +240,15 @@ impl Battle {
         let worn_down = s.ends().is_some_and(|line| left <= line);
         // A hard-hitting party would otherwise never see a stage's later moves.
         let owes = s.moves < trials::trials_of(&f.boss_kind).filter(|m| m.opens == trials::Opens::Stage(s.at as u8 + 1)).count();
-        if s.moves < s.tune.ends_after_moves && (owes || !worn_down) && !self.at_its_least(boss) {
+        let goes_on = s.is_about_to_fall() || s.moves < s.tune.ends_after_moves && (owes || !worn_down);
+        if goes_on && !self.at_its_least(boss) {
             if let Some(t) = self.trial.as_mut().filter(|_| worn_down) {
                 t.next_at = t.next_at.min(now + t.tune.again_ticks);
             }
             return;
         }
         let line = s.all[s.at + 1].line;
+        let (falls, gets_up) = (s.at + 3 == s.all.len(), s.is_about_to_fall());
         let until = now + s.tune.breath_ticks;
         let f = &mut self.fighters[boss];
         f.channel = None;
@@ -244,7 +262,10 @@ impl Battle {
             t.cracked_until = 0;
             t.stages.fresh = true;
         }
-        let effects = vec![self.trial_effect(boss, trials::TURNED_STATUS)];
+        let mut effects = vec![self.trial_effect(boss, trials::TURNED_STATUS)];
+        if falls || gets_up {
+            effects.extend(self.has_not_fallen(boss, gets_up));
+        }
         events.push(Event::Resolved(self.trial_words(boss, Some(line.to_string()), effects)));
     }
 

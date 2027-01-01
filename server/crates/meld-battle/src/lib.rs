@@ -48,6 +48,9 @@ mod choir;
 mod cinders;
 mod parts;
 mod sprouts;
+mod hours;
+#[cfg(test)]
+mod hours_tests;
 mod table;
 #[cfg(test)]
 mod sprouts_tests;

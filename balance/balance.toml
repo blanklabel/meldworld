@@ -4431,6 +4431,24 @@ bill_gap_ticks = 20
 bill_hit = 0.16
 bill_hit_guarded = 0.03
 
+# Ometus. Blows already struck, each hero's on its own clock. A guard meets one.
+hours_each = 2
+lone_hours = 3
+hours_first_ticks = 60
+hours_gap_ticks = 12          # between one hero's and the next
+hours_lap_ticks = 55          # at least, between two of one hero's
+hour_hit = 0.24
+hour_hit_guarded = 0.03
+# While the hours are lit he sees it all, and then does it all back.
+lit_ticks = 60
+lone_lit_ticks = 90
+round_most = 8
+round_rest_ticks = 45         # before the first of it comes back
+round_gap_ticks = 16
+round_hit = 0.24
+round_hit_guarded = 0.03
+round_mend = 0.01             # for a turn that was neither a blow nor a guard
+
 [boss_trials]
 acts_quicker = 1.7            # a boss with moves fills its bar this much quicker, so it attacks and casts around them...
 acts_softer = 0.5             # ...and each of those blows does this much of its damage

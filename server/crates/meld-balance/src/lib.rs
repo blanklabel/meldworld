@@ -519,6 +519,22 @@ pub struct BossStages {
     pub bill_gap_ticks: u64,
     pub bill_hit: f64,
     pub bill_hit_guarded: f64,
+
+    pub hours_each: usize,
+    pub lone_hours: usize,
+    pub hours_first_ticks: u64,
+    pub hours_gap_ticks: u64,
+    pub hours_lap_ticks: u64,
+    pub hour_hit: f64,
+    pub hour_hit_guarded: f64,
+    pub lit_ticks: u64,
+    pub lone_lit_ticks: u64,
+    pub round_most: usize,
+    pub round_rest_ticks: u64,
+    pub round_gap_ticks: u64,
+    pub round_hit: f64,
+    pub round_hit_guarded: f64,
+    pub round_mend: f64,
 }
 
 /// Every hit is a share of the hero's max HP.
