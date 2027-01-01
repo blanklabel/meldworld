@@ -431,6 +431,8 @@ pub enum Built {
     Heat,
     /// What is bolted to her ([`PARTS`]), each giving her something until it is broken off.
     Parts,
+    /// What has died by her and sprouted ([`GROWTH`]), a fallen hero among them.
+    Growth,
 }
 
 pub fn builds(boss: &str) -> Option<Built> {
@@ -441,6 +443,7 @@ pub fn builds(boss: &str) -> Option<Built> {
         "pyrewarden" => Some(Built::Cinders),
         "ashenleviathan" => Some(Built::Heat),
         "termina" => Some(Built::Parts),
+        "nestiph" => Some(Built::Growth),
         _ => None,
     }
 }
@@ -453,6 +456,16 @@ pub fn bodies_of(boss: &str) -> Option<Bodies> {
         _ => trials_of(boss).find_map(|t| t.bodies),
     }
 }
+
+pub const GROWTH: &str = "Growth";
+pub const GRUB: &str = "Grub";
+pub const VATMOTHER: &str = "Vatmother";
+/// `trial_seed:<percent>` on the hero who has it: how near it is to opening.
+pub const SEED_TOKEN: &str = "trial_seed:";
+/// A heal the seed drank.
+pub const DRANK_STATUS: &str = "trial_drank";
+/// Something that had died got up again.
+pub const ROSE_STATUS: &str = "trial_rose";
 
 pub const COGWRIGHT: &str = "Cogwright";
 pub const LAMP: &str = "Lamp";
