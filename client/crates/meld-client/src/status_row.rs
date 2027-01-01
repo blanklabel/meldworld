@@ -8,6 +8,7 @@ use crate::battle::{status_effects, BattleActor, BADGES_UP, STATUS_BADGE};
 use crate::feel::BattleFeel;
 use crate::stature::Reach;
 use crate::{hd2d, BattleData, StatusIconLayer};
+use meld_client::net::CombatantView;
 
 const GAP: f32 = 3.0;
 
@@ -179,9 +180,20 @@ fn left_of(spot: Spot, n: usize) -> f32 {
     match spot {
         Spot::Above => 0.0,
         Spot::Aside => width(n) * 0.5 + STATUS_BADGE,
-        Spot::Beside => width(n) * 0.5 + STATUS_BADGE * 1.4,
+        Spot::Beside => width(n) * 0.5 + SHOULDER_GAP,
     }
 }
+
+const SHOULDER: (f32, f32) = (1.1, 1.2);
+
+/// From the feet of somebody too tall for icons overhead to where its row is placed from.
+pub(crate) fn shoulder(c: &CombatantView, cam: &GlobalTransform) -> Vec3 {
+    let (out, up) = if crate::allfather::is_him(c) { crate::allfather::SHOULDER } else { SHOULDER };
+    cam.left() * out + Vec3::Y * up
+}
+
+/// How far left of that place the row's right edge is.
+pub(crate) const SHOULDER_GAP: f32 = STATUS_BADGE * 1.4;
 
 pub(crate) fn move_status_rows(
     battle: Res<BattleData>,
@@ -210,14 +222,8 @@ pub(crate) fn move_status_rows(
             let from = match spot {
                 Spot::Above => Vec3::Y * BADGES_UP,
                 Spot::Aside => Vec3::Y * hd2d::sprite_head_y(hd2d::SPRITE_QUAD_HEIGHT * hd2d::HERO_SPRITE_SCALE),
-                Spot::Beside => {
-                    let (out, up) = match tall {
-                        _ if crate::allfather::is_him(c) => crate::allfather::SHOULDER,
-                        true => (1.1, 1.2),
-                        false => (0.0, 1.2),
-                    };
-                    cam_tf.left() * out + Vec3::Y * up
-                }
+                Spot::Beside if tall => shoulder(c, cam_tf),
+                Spot::Beside => Vec3::Y * SHOULDER.1,
             };
             let at = cam.world_to_viewport(cam_tf, gt.translation() + from).ok()?;
             Some(at + Vec2::new(-left_of(spot, n), top_of(spot) + STATUS_BADGE * 0.5))

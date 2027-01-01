@@ -141,7 +141,8 @@ fn main() {
                     eprintln!("[smoke] disconnected");
                     std::process::exit(3);
                 }
-                ServerMsg::Gauge { .. }
+                ServerMsg::BossProfiles { .. }
+                | ServerMsg::Gauge { .. }
                 | ServerMsg::ChestOpened { .. }
                 | ServerMsg::LootPickedUp { .. }
                 | ServerMsg::WatchEnded { .. }
