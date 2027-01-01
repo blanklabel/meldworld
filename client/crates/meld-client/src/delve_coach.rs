@@ -417,7 +417,7 @@ fn what_it_wants(g: &FloorGoal) -> String {
         FloorGoal { chase: Some(_), .. } => "Here it is a rabbit: run it down.".into(),
         FloorGoal { boss_beaten: Some(false), .. } => "Here it is a boss: find it and beat it.".into(),
         FloorGoal { reach_level: Some(level), .. } => format!("Here it is a level: get one hero to level {level}."),
-        FloorGoal { packs_left: Some(_), .. } => "Here it is to beat every pack on the floor.".into(),
+        FloorGoal { elites_left: Some(_), .. } => "Here it is the elites: hunt down the big ones in bright colors.".into(),
         FloorGoal { survive_ms: Some(_), .. } => "Here it is to stay alive until the clock runs out.".into(),
         _ => String::new(),
     }
@@ -1087,7 +1087,7 @@ mod tests {
         for (sight, says) in [
             (&boss, "a boss"),
             (&level, "level 10"),
-            (&shut(FloorGoal { packs_left: Some(3), ..default() }), "every pack"),
+            (&shut(FloorGoal { elites_left: Some(3), ..default() }), "the elites"),
             (&shut(FloorGoal { survive_ms: Some(1), ..default() }), "stay alive"),
         ] {
             assert!(sight.applies(Lesson::Goal) && sight.say(Lesson::Goal).contains(says), "{says}");

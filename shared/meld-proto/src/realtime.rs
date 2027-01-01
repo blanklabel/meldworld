@@ -456,9 +456,13 @@ pub mod world {
         /// survive floor (DG-32). Its clock is `remaining_ms`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub survive_ms: Option<u64>,
-        /// `Some` on a clear floor (DG-36): how many of its packs are still standing.
+        /// `Some` on a floor whose elites are hunted (DG-219): how many are still standing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub packs_left: Option<u32>,
+        pub elites_left: Option<u32>,
+        /// Which way the nearest of them is: `north-east`, or `level 2` when it is on another
+        /// level of the floor.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub elite_way: Option<String>,
         /// The floor's time limit in milliseconds, when it has one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub time_limit_ms: Option<u64>,
@@ -3187,7 +3191,8 @@ mod tests {
             reach_level: Some(30),
             short: vec![("Ada".to_string(), 2)],
             survive_ms: None,
-            packs_left: Some(4),
+            elites_left: Some(4),
+            elite_way: Some("north-east".into()),
             time_limit_ms: Some(240_000),
             remaining_ms: Some(61_500),
             shaking_ms: Some(90_000),
@@ -3203,7 +3208,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<world::FloorGoal>(&s).unwrap(), goal);
         let none: world::FloorGoal = serde_json::from_str(r#"{"floor":0,"way_on_open":true}"#).unwrap();
         assert_eq!((none.boss_beaten, none.reach_level, none.time_limit_ms), (None, None, None));
-        assert_eq!(none.packs_left, None, "not a clear floor");
+        assert_eq!((none.elites_left, none.elite_way), (None, None), "nobody is hunted here");
         assert_eq!((none.number, none.level, none.levels), (0, 0, 0), "an older server sends no place");
         let one = world::FloorGoal { level: 0, levels: 0, ..goal };
         assert!(!serde_json::to_string(&one).unwrap().contains("levels"), "a floor of one level says nothing");

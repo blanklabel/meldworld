@@ -279,7 +279,7 @@ pub(crate) fn goal_flag() -> Option<meld_proto::realtime::world::FloorGoal> {
         }
         "gate" => (g.survive_ms, g.remaining_ms) = (Some(240_000), Some(left)),
         "claws" => g.boss_beaten = Some(false),
-        "blades" => g.packs_left = Some(9),
+        "blades" => (g.elites_left, g.elite_way) = (Some(2), Some("north-east".into())),
         _ => (g.reach_level, g.short) = (Some(6), vec![("Ada".to_string(), 2)]),
     }
     Some(g)

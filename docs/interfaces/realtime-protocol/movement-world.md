@@ -529,7 +529,8 @@ The goals of the delve floor the player stands on and how far along they are (DG
 | levels | integer (u32) | No (default 0) | How many levels the floor has. Sent only when more than one. `world.dungeon_scene` carries `number`, `level` and `levels` too. |
 | boss_beaten | boolean | No | Present when the floor has `beat_boss`: whether every boss on it is dead. |
 | reach_level | integer (u32) | No | The floor's level goal, when it has one. |
-| packs_left | integer (u32) | No | Present on a clear floor (DG-36): how many of its packs still stand. The way on opens at 0. |
+| elites_left | integer (u32) | No | Present on a floor whose goal is to hunt its elites (DG-219): how many still stand. The way on opens at 0. |
+| elite_way | string | No | Which way the nearest of them is from this player: a compass point with north up the floor map (`north-east`), or `level <n>` when none is left on their own level. |
 | short | array of `[name, levels]` | No | While no hero of this player's party has reached `reach_level`, the one nearest it and how many levels it is short (DG-36). Empty once one has. |
 | survive_ms | integer (u64) | No | How long a survive floor must be held, when it is one (DG-32). Its clock is `remaining_ms`. |
 | time_limit_ms | integer (u64) | No | The floor's time limit, when it has one. |

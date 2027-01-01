@@ -57,7 +57,7 @@ const FIGHTING: &[(&str, &str, &str)] = &[
 const GOALS: &[(&str, &str, &str)] = &[
     ("ui_crown", "Beat the boss", "Find the floor's boss and beat it. Nothing else opens the way on."),
     ("ui_party", "Reach a level", "One hero has to reach the level it names. Beaten creatures come back after a while, but pay less each time."),
-    ("ui_skull", "Clear the floor", "Beat every pack on the floor. The number still standing is under the map."),
+    ("ui_skull", "Hunt the elites", "Beat every elite on the floor: the big ones in bright colors. How many are left, and which way the nearest is, are shown with the goal."),
     ("ui_clock", "Hold out", "Stay alive until the clock runs out, and the way on opens."),
     ("ui_stairs", "Get out in time", "The way on is open, but the floor is coming down. Reach it before the clock does."),
 ];
