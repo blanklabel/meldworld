@@ -239,6 +239,32 @@ Authoritative gauge (and HP/status drift) sync for all combatants.
 
 ---
 
+### `battle.boss_profiles` (S2C)
+
+What each boss still standing does with every kind of damage, as a blow landing now would find it (`UX-49`).
+
+**Direction:** S2C, only to a fighter or watcher whose own party has a Hunter. Sent when they come into the fight and again each time it changes, as when a boss changes stage or shape, learns a kind of damage, or has a resistance stripped. Never sent for a fight with no boss.
+
+**Payload**
+
+| Field | Type | Required | Nullable | Default | Description |
+|-------|------|----------|----------|---------|-------------|
+| battle_id | string (uuid) | Yes | No | — | The battle. |
+| bosses | array of object | Yes | No | — | One entry per boss still standing. Replaces what was sent before. |
+| bosses[].combatant_id | string (uuid) | Yes | No | — | The boss. |
+| bosses[].weak | array of string | Yes | No | — | Damage types that hurt it more, worst first. |
+| bosses[].resist | array of string | Yes | No | — | Damage types that hurt it less, least first. |
+| bosses[].immune | array of string | Yes | No | — | Damage types that do nothing to it. |
+| bosses[].heals | array of string | Yes | No | — | Damage types that heal it. |
+
+**Example**
+
+```json
+{"type": "battle.boss_profiles", "seq": 4221, "ts": 1783728116000, "payload": {"battle_id": "0197a600-0001-7abc-9def-0123456789ab", "bosses": [{"combatant_id": "0197a600-00bb-7abc-9def-0123456789ab", "weak": ["WATER"], "resist": ["SLASH"], "immune": ["FIRE"], "heals": []}]}}
+```
+
+---
+
 ### `battle.action_resolved` (S2C)
 
 The authoritative outcome of one resolved action — player-submitted, monster AI, or auto-defend.

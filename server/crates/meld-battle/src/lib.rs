@@ -2017,6 +2017,15 @@ impl Battle {
         })
     }
 
+    /// What each boss still standing does with every kind of damage, as a blow landing now would
+    /// find it: its own profile, what it has learned or lost, its shape and its stage.
+    pub fn boss_profiles(&self) -> impl Iterator<Item = (&str, Vec<(DamageType, f64)>)> {
+        self.fighters.iter().enumerate().filter(|(_, f)| f.alive && !f.boss_kind.is_empty()).map(|(i, f)| {
+            let takes = DamageType::all().iter().map(|ty| (*ty, self.modifier_for(i, *ty).0)).collect();
+            (f.combatant_id.as_str(), takes)
+        })
+    }
+
     /// Current HP of a combatant by id (for carrying wounds across a run's
     /// encounters — persistent HP lives on the server between battles).
     /// Which AFFLICTIONS a combatant is still carrying when the fight ends.

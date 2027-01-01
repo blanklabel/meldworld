@@ -65,6 +65,24 @@ pub(super) fn brought_to(mut battle: Battle, share: f64, want: &str) -> Battle {
     battle
 }
 
+/// UX-49: what a Hunter is shown in the fight is what a blow landing now would do.
+#[test]
+fn a_bosss_profile_follows_its_stage() {
+    let takes = |battle: &Battle, ty: DamageType| {
+        let (_, all) = battle.boss_profiles().find(|(id, _)| *id == "boss").expect("the boss");
+        all.into_iter().find(|(t, _)| *t == ty).expect("every kind").1
+    };
+    let (first, iron, bone) = (him(4), in_stage(4, 0.6, "2"), in_stage(4, 0.3, "3"));
+    assert!(takes(&iron, DamageType::Lightning) > takes(&first, DamageType::Lightning));
+    assert!(takes(&iron, DamageType::Slash) < takes(&first, DamageType::Slash));
+    assert_eq!(takes(&bone, DamageType::Lightning), takes(&first, DamageType::Lightning));
+    assert_eq!(first.boss_profiles().count(), 1, "nobody but the boss has one");
+    let mut down = first;
+    let i = at(&down, "boss");
+    down.fighters[i].alive = false;
+    assert_eq!(down.boss_profiles().count(), 0);
+}
+
 #[test]
 fn he_changes_as_his_health_falls_and_never_back() {
     let mut battle = him(4);
