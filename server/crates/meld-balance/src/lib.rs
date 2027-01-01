@@ -402,6 +402,9 @@ pub struct BossStages {
 /// Every hit is a share of the hero's max HP.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BossTrials {
+    pub acts_quicker: f64,
+    pub acts_softer: f64,
+    pub opens_charged: f64,
     pub first_ticks: u64,
     pub every_ticks: u64,
     pub again_ticks: u64,

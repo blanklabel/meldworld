@@ -338,6 +338,10 @@ pub struct Sensed {
     pub kinds: Vec<String>,
     /// A Hunter's read of a boss: the damage types it is weak to, worst first.
     pub weak: Vec<String>,
+    /// What it is strong against: what hurts it less, what does nothing, and what heals it.
+    pub resist: Vec<String>,
+    pub immune: Vec<String>,
+    pub heals: Vec<String>,
     /// A Shifter's read of an unopened delve chest: the rarity of the gear inside, or
     /// `none` when it holds no gear.
     pub chest_gear: Option<String>,
@@ -3059,6 +3063,9 @@ impl Inner {
                         sensed.group = t.group;
                         sensed.kinds = split_list(t.kinds);
                         sensed.weak = split_list(t.weak);
+                        sensed.resist = split_list(t.resist);
+                        sensed.immune = split_list(t.immune);
+                        sensed.heals = split_list(t.heals);
                         (
                             EntityKind::Monster,
                             Some(t.kind.to_string()),
@@ -4308,6 +4315,10 @@ struct MobTag<'a> {
     kinds: Option<&'a str>,
     /// CL-4, a Hunter facing a boss: what it is weak to, worst first (`weak:<a,b>`).
     weak: Option<&'a str>,
+    /// What hurts it less, what does nothing to it and what heals it, strongest first.
+    resist: Option<&'a str>,
+    immune: Option<&'a str>,
+    heals: Option<&'a str>,
 }
 
 /// Split a monster's `avatar_state` — `mob:<kind>:<faction>[:token…]` — into its parts.
@@ -4341,6 +4352,9 @@ fn parse_mob_state(state: &str) -> MobTag<'_> {
             "group" => tag.group = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0),
             "kinds" => tag.kinds = parts.next().filter(|k| !k.is_empty()),
             "weak" => tag.weak = parts.next().filter(|k| !k.is_empty()),
+            "resist" => tag.resist = parts.next().filter(|k| !k.is_empty()),
+            "immune" => tag.immune = parts.next().filter(|k| !k.is_empty()),
+            "heals" => tag.heals = parts.next().filter(|k| !k.is_empty()),
             _ => {}
         }
     }
@@ -4977,10 +4991,13 @@ mod mob_state_tests {
             }
         );
         assert_eq!(
-            parse_mob_state("mob:bog_stinger:undead:boss:choirmother:weak:fire,blunt:quarry"),
+            parse_mob_state("mob:bog_stinger:undead:boss:choirmother:weak:fire,blunt:resist:slash:immune:mind:heals:ice:quarry"),
             MobTag {
                 boss: Some("choirmother"),
                 weak: Some("fire,blunt"),
+                resist: Some("slash"),
+                immune: Some("mind"),
+                heals: Some("ice"),
                 quarry: true,
                 ..tag("bog_stinger", "undead")
             }
