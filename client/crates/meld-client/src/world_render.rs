@@ -563,7 +563,7 @@ pub(crate) fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         "pyrewarden" => &[("walk", 8, true), ("attack", 8, true), ("furnace_slam", 8, true), ("ember_burst", 8, true)],
         "sepulcher" => &[("walk", 8, true), ("attack", 8, true), ("rend", 8, true), ("phantom", 8, true)],
         "hollowbishop" => &[("walk", 8, true), ("attack", 8, true), ("soulfire", 8, true), ("bone_nova", 8, true)],
-        "ironmaw" => &[("walk", 8, true), ("attack", 8, true), ("devour", 8, true), ("reactor_roar", 8, true)],
+        "ironmaw" => &[("walk", 8, true), ("attack", 8, false), ("devour", 8, false), ("reactor_roar", 8, false)],
         "weepingcolossus" => &[("walk", 8, true), ("attack", 8, true), ("chain_sweep", 8, true), ("sorrow_quake", 8, true)],
         "miredrowned" => &[("walk", 8, true), ("attack", 8, true)],
         "ashenleviathan" => &[("walk", 8, true), ("attack", 8, false), ("cinder_charge", 8, false)],

@@ -17,6 +17,9 @@ use meld_proto::trials::{fill, trials_of, Trial, Watch, BACK_LINE, MOVED_LINE, P
 
 mod burial;
 mod gloam;
+mod congregation;
+mod depths;
+mod magnet;
 mod scrap;
 mod choir;
 mod cinders;
@@ -70,6 +73,8 @@ pub(crate) struct WordsInput {
     /// How often it has been driven back into the ground, and how often it came up under somebody.
     pub(crate) driven: u32,
     pub(crate) rose: u32,
+    /// How many it has drunk since it last cast anything.
+    pub(crate) drunk: u32,
     /// Its fire is at a broken ring, and coming out.
     pub(crate) spills: bool,
     /// Blows needed (plates to draw). 0 = unknown.
@@ -114,6 +119,10 @@ pub(crate) enum Kind {
     Wings,
     Haunt,
     Burrow,
+    Kneel,
+    Bowl,
+    Pole,
+    Spike,
     Eyes = 30,
     Prey = 31,
     Reach = 32,
@@ -122,6 +131,8 @@ pub(crate) enum Kind {
     Passed = 35,
     Both = 36,
     Under = 37,
+    Drowned = 40,
+    Sunk = 41,
     Cold = 45,
     Vat = 46,
     Seed = 47,
@@ -164,6 +175,7 @@ enum Part {
     Link,
     Feather,
     Soil,
+    Bowl,
     Eye = 30,
 }
 
@@ -310,6 +322,30 @@ pub(crate) const ROWS: &[Row] = &[
         missed: Cue::HushSeal,
     },
     Row {
+        boss: "hollowbishop",
+        row: 1,
+        kind: Kind::Kneel,
+        hold: 1.0,
+        opens: Cue::HushJolt,
+        turns: None,
+        bed: None,
+        hit: Some(Cue::HushJolt),
+        answered: Cue::HushLift,
+        missed: Cue::HushSeal,
+    },
+    Row {
+        boss: "hollowbishop",
+        row: 2,
+        kind: Kind::Bowl,
+        hold: 1.0,
+        opens: Cue::Goblet,
+        turns: Some(Cue::Goblet),
+        bed: None,
+        hit: Some(Cue::Goblet),
+        answered: Cue::HushLift,
+        missed: Cue::Gorge,
+    },
+    Row {
         boss: "pyrewarden",
         row: 1,
         kind: Kind::Passed,
@@ -380,6 +416,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::WaterDrop),
         answered: Cue::WaterDrop,
         missed: Cue::Wave,
+    },
+    Row {
+        boss: "miredrowned",
+        row: 1,
+        kind: Kind::Drowned,
+        hold: 0.9,
+        opens: Cue::GraveMoan,
+        turns: Some(Cue::WaterDrop),
+        bed: Some(Cue::Bubbles),
+        hit: None,
+        answered: Cue::WaterDrop,
+        missed: Cue::Wave,
+    },
+    Row {
+        boss: "miredrowned",
+        row: 2,
+        kind: Kind::Sunk,
+        hold: 0.9,
+        opens: Cue::Wave,
+        turns: Some(Cue::GraveMoan),
+        bed: Some(Cue::Bubbles),
+        hit: Some(Cue::Gulp),
+        answered: Cue::Wave,
+        missed: Cue::GraveMoan,
     },
     Row {
         boss: "gloamhound",
@@ -464,6 +524,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::JawsStrain),
         answered: Cue::JawsBreak,
         missed: Cue::JawsCrunch,
+    },
+    Row {
+        boss: "ironmaw",
+        row: 1,
+        kind: Kind::Pole,
+        hold: 1.0,
+        opens: Cue::PlatesLock,
+        turns: Some(Cue::PlateHit),
+        bed: None,
+        hit: None,
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesClang,
+    },
+    Row {
+        boss: "ironmaw",
+        row: 2,
+        kind: Kind::Spike,
+        hold: 1.0,
+        opens: Cue::PlatesClang,
+        turns: Some(Cue::JawsStrain),
+        bed: None,
+        hit: Some(Cue::HitPierce),
+        answered: Cue::PlatesFall,
+        missed: Cue::FireFlare,
     },
     Row {
         boss: "weepingcolossus",
@@ -866,8 +950,8 @@ struct Piece {
 impl Show {
     fn crowded(&self, stage: &Stage) -> bool {
         match self.row.kind {
-            // Its stones move the camera back and it goes below the floor, so where it stands says nothing.
-            Kind::Grave | Kind::Haunt | Kind::Burrow => self.others > 0,
+            // Stones, a dive or its own size move the camera, so where it stands says nothing.
+            Kind::Grave | Kind::Haunt | Kind::Burrow | Kind::Kneel | Kind::Bowl | Kind::Pole | Kind::Spike | Kind::Drowned | Kind::Sunk => self.others > 0,
             _ => stage.surrounded(),
         }
     }
@@ -904,7 +988,7 @@ impl Show {
 
     fn chunks(&self) -> usize {
         let n = match self.row.kind {
-            Kind::Crawl | Kind::Gather if !self.input.bodies.is_empty() => self.input.bodies.len(),
+            Kind::Crawl | Kind::Gather | Kind::Kneel | Kind::Drowned if !self.input.bodies.is_empty() => self.input.bodies.len(),
             Kind::Haunt => 2,
             _ if self.input.goal == 0 => 5,
             _ => self.input.goal as usize,
@@ -948,6 +1032,9 @@ impl Show {
                         self.was = self.input.marked.clone();
                         self.line = Line::new(PARTED_LINE);
                         play(Cue::StoneShatter);
+                    } else if now.phase == Phase::Open && now.drunk > self.input.drunk {
+                        self.blow = 1.0;
+                        play(Cue::Gulp);
                     } else if now.phase == Phase::Open && self.row.kind == Kind::Burrow {
                         if now.driven > self.input.driven {
                             self.blow = 1.0;
@@ -1052,7 +1139,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Passed | Watch::Under)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Spikes | Watch::Passed | Watch::Under)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -1389,7 +1476,7 @@ fn scene<'a>(show: &'a Show, stage: &'a Stage) -> Scene<'a> {
     let under = show.crowded(stage) && !show.row.kind.is_his();
     let rest = if under { 0.80 } else {
         match show.row.kind {
-            Kind::Shade | Kind::Haunt => 0.502,
+            Kind::Shade | Kind::Haunt | Kind::Kneel => 0.502,
             Kind::Crawl => 0.39,
             _ => 0.464,
         }
@@ -1432,6 +1519,12 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Burrow => burial::burrow(&scene, page),
         Kind::Eyes => gloam::eyes(&scene, page),
         Kind::Prey => gloam::prey(&scene, page),
+        Kind::Kneel => congregation::kneel(&scene, page),
+        Kind::Bowl => congregation::bowl(&scene, page),
+        Kind::Pole => magnet::poles(&scene, page),
+        Kind::Spike => magnet::spikes(&scene, page),
+        Kind::Drowned => depths::drowned(&scene, page),
+        Kind::Sunk => depths::sunk(&scene, page),
         Kind::Reach => scrap::reach(&scene, page),
         Kind::Duet => choir::duet(&scene, page),
         Kind::Verse => choir::verse(&scene, page),
@@ -2810,6 +2903,8 @@ pub(crate) fn reset_boss_words(mut words: ResMut<BossWords>) {
 
 pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
+pub(crate) const PENITENT: &str = "Penitent";
+pub(crate) const DROWNED: &str = "Drowned";
 pub(crate) const CHORISTER: &str = "Chorister";
 pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
@@ -2820,7 +2915,7 @@ const RISE: f32 = 1.9;
 const SPRUNG: f32 = 0.7;
 
 /// `None` is an ordinary creature. Headstones, scales and pods come from
-/// `client/scripts/make_headstone.py`, `make_scale.py` and `make_pod.py`.
+/// `client/scripts/make_headstone.py`, `make_scale.py`, `make_pod.py` and `make_penitent.py`.
 pub(crate) fn summoned_look(
     wa: &crate::world_render::WorldAssets,
     name: &str,
@@ -2829,6 +2924,8 @@ pub(crate) fn summoned_look(
     match name {
         HEADSTONE => Some((still_frames(&wa.server, STONES[0]), Color::WHITE, 0.92)),
         SCALE => Some((still_frames(&wa.server, SHUT), Color::WHITE, 0.92)),
+        PENITENT => Some((still_frames(&wa.server, KNEELING), Color::WHITE, 1.08)),
+        DROWNED => Some((still_frames(&wa.server, REACHING), Color::WHITE, 1.12)),
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
         VATMOTHER => Some((wa.boss_frames("vatmother")?, Color::WHITE, 1.15)),
@@ -2851,6 +2948,9 @@ const SHUT: &str = "fx/words/scale_shut.png";
 const BARE: &str = "fx/words/scale_bare.png";
 const RIPE: &str = "fx/words/pod_ripe.png";
 const CUT: &str = "fx/words/pod_cut.png";
+const KNEELING: &str = "fx/words/penitent_kneels.png";
+const REACHING: &str = "fx/words/drowned.png";
+const STANDING: &str = "fx/words/penitent_stands.png";
 
 fn still_frames(assets: &AssetServer, path: &'static str) -> crate::hd2d::CharacterFrames {
     let image: Handle<Image> = assets.load(path);
@@ -2884,7 +2984,7 @@ pub(crate) fn tend_bodies(
     >,
     mut worn: Local<HashMap<Entity, &'static str>>,
 ) {
-    let ours = |c: &&meld_client::net::CombatantView| [HEADSTONE, SCALE, POD].contains(&c.name.as_str());
+    let ours = |c: &&meld_client::net::CombatantView| [HEADSTONE, SCALE, POD, PENITENT, DROWNED].contains(&c.name.as_str());
     if !battle.combatants.iter().any(|c| ours(&c)) {
         worn.clear();
         return;
@@ -2907,6 +3007,10 @@ pub(crate) fn tend_bodies(
             (SHUT, if bare { BARE } else { SHUT })
         } else if c.name == POD {
             (RIPE, if bare { RIPE } else { CUT })
+        } else if c.name == PENITENT {
+            (KNEELING, if c.statuses.iter().any(|s| s == meld_proto::trials::KNEELS_TOKEN) { KNEELING } else { STANDING })
+        } else if c.name == DROWNED {
+            (REACHING, REACHING)
         } else {
             (STONES[0], STONES[stone_stage(c.hp, c.max_hp)])
         };
@@ -3374,7 +3478,7 @@ mod tests {
         use Part::*;
         let parts = [
             None, Halo, Face, Plain, Ghost, Flame, Body, Strip, Cover, Dark, Pool, Bubble, Plate, Tooth, Scale, Spark, Tear, Thorn, Note,
-            Glow, Ring, Held, Link, Feather, Soil, Eye,
+            Glow, Ring, Held, Link, Feather, Soil, Eye, Bowl,
         ];
         for part in parts {
             let name = format!("PART_{part:?}").to_uppercase();

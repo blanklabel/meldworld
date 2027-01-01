@@ -22,6 +22,9 @@ pub(super) struct Stages {
     pub(super) storm: storm::Storm,
     pub(super) graves: burial::Graves,
     pub(super) kept: kept::Kept,
+    pub(super) flock: congregation::Flock,
+    pub(super) mane: magnet::Mane,
+    pub(super) water: mire::Water,
     pub(super) choir: choir::Choir,
     pub(super) worm: worm::Worm,
     pub(super) works: parts::Works,
@@ -52,7 +55,7 @@ impl Stages {
     }
 
     pub(super) fn new(boss: &str, tune: BossStages) -> Stages {
-        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), casting: false }
+        Stages { all: trials::stages_of(boss).collect(), tune, at: 0, moves: 0, turning_until: 0, fresh: false, roses: BTreeSet::new(), grief: Default::default(), storm: Default::default(), kept: Default::default(), choir: Default::default(), worm: Default::default(), graves: Default::default(), works: Default::default(), garden: Default::default(), flock: Default::default(), mane: Default::default(), water: Default::default(), casting: false }
     }
 
     /// The stage from 1, and the moves it has had.
@@ -72,6 +75,16 @@ impl Stages {
         }
         if !self.graves.stones.is_empty() {
             out.push(format!("{}{}", trials::DEAD_TOKEN, self.graves.stones.len()));
+        }
+        let (blades, mail) = self.mane.count();
+        for (token, n) in [
+            (trials::PRAYER_TOKEN, self.flock.kneeling.len()),
+            (trials::BOWL_TOKEN, self.flock.drunk),
+            (trials::BLADES_TOKEN, blades),
+            (trials::MAIL_TOKEN, mail),
+            (trials::WATER_TOKEN, self.water.deep as usize),
+        ] {
+            out.extend((n > 0).then(|| format!("{token}{n}")));
         }
         out.extend(self.look().map(|l| format!("{}{l}", trials::LOOK_TOKEN)));
         let rain = self.rain(tick);
@@ -127,7 +140,12 @@ impl Pointing {
 
 impl Battle {
     pub(super) fn casts(&mut self, on: bool) {
-        self.trial.iter_mut().for_each(|t| t.stages.casting = on);
+        if let Some(s) = self.trial.as_mut().map(|t| &mut t.stages) {
+            if s.casting && !on {
+                s.flock.drunk = 0;
+            }
+            s.casting = on;
+        }
     }
 
     /// Added to every blow of a boss that gets stronger as it dies. Nothing takes it away but health.
@@ -255,7 +273,7 @@ impl Battle {
         p
     }
 
-    fn shuffled(&mut self, from: &[usize]) -> Vec<usize> {
+    pub(super) fn shuffled(&mut self, from: &[usize]) -> Vec<usize> {
         let mut left = from.to_vec();
         let mut out = Vec::new();
         while let Some(next) = self.one_of(&left) {

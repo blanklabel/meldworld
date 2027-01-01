@@ -3,7 +3,7 @@
 
     python3 client/scripts/make_nestiph_looks.py
 
-Writes `bosses/nestiph_budding` (moss closing over her), `bosses/nestiph_teeming` (gone to fungus) and
+Writes `bosses/nestiph_budding` (moss closing over her), `bosses/nestiph_swarming` (gone to fungus) and
 `bosses/nestiph_blooming` (in flower) as `make_termina_looks.py` does for Termina, and three kinds of
 growth into `bosses/nestiph`, each `shut`, `up` and `open`.
 """
@@ -263,9 +263,9 @@ def main():
         return
     stand = Her(it / "rotations/south.png")
     clips = {clip: [Her(it / f"animations/{clip}/south/frame_{f:03}.png") for f in range(FRAMES)] for clip in CLIPS}
-    looks = [None, "budding", "teeming", "blooming"]
+    looks = [None, "budding", "swarming", "blooming"]
     drawn = {name: getattr(stand, name)() if name else stand.on for name in looks}
-    edge = {"budding": MOSS[6], "teeming": GILL[4], "blooming": PETAL[5]}
+    edge = {"budding": MOSS[6], "swarming": GILL[4], "blooming": PETAL[5]}
     for n, name in enumerate(looks[1:], 1):
         was, at = looks[n - 1], ART / f"nestiph_{name}"
         before, after = drawn[was], drawn[name]

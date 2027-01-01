@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 
 use meld_client::hd2d::{Billboard, SPRITE_QUAD_HEIGHT};
 use meld_client::net::CombatantView;
-use meld_proto::trials::{DEAD_TOKEN, GHOST_TOKEN, UNDER_TOKEN};
+use meld_proto::trials::{self, DEAD_TOKEN, GHOST_TOKEN, UNDER_TOKEN};
 
 use crate::arena_turn::Walking;
 use crate::battle::{BattleActor, Dissolving, SpriteQuad};
@@ -17,6 +17,12 @@ use crate::stature::Reach;
 use crate::world_render::WorldAssets;
 use crate::BattleData;
 
+/// What goes round a boss for each step of its power, and the light in it.
+const LIGHTS: [(&str, &str, [f32; 3]); 3] = [
+    (DEAD_TOKEN, LIGHT, [1.4, 1.9, 1.5]),
+    (trials::PRAYER_TOKEN, "bosses/hollowbishop_vigil/candle.png", [1.9, 1.5, 0.9]),
+    (trials::BOWL_TOKEN, "bosses/hollowbishop_bowl/drop.png", [1.9, 0.5, 0.6]),
+];
 const LIGHT: &str = "bosses/sepulcher_wisp/light.png";
 pub(crate) const PALE: Color = Color::srgba(0.42, 1.0, 0.70, 0.62);
 /// Seconds it is up for, when it is driven out of a grave or gets somebody.
@@ -25,6 +31,11 @@ const UP: f32 = 1.3;
 /// The headstone this one is the ghost of.
 pub(crate) fn stone_of(c: &CombatantView) -> Option<&str> {
     c.statuses.iter().find_map(|s| s.strip_prefix(GHOST_TOKEN))
+}
+
+/// Whoever a body is tied to: the headstone it is the ghost of, or the hero it is draining.
+fn tied_to(c: &CombatantView) -> Option<&str> {
+    stone_of(c).or_else(|| c.statuses.iter().find_map(|s| s.strip_prefix(trials::HOLDS_TOKEN)))
 }
 
 /// A headstone stands behind its own ghost and takes no place in the line.
@@ -45,20 +56,28 @@ pub(crate) fn ghost_light(clock: f32, phase: f32) -> LinearRgba {
     LinearRgba::rgb(g * 0.30, g, g * 0.62)
 }
 
-fn lit(wa: &WorldAssets) -> StandardMaterial {
-    StandardMaterial { emissive: LinearRgba::rgb(1.4, 1.9, 1.5), ..meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(LIGHT)) }
+/// On a Penitent over its candle.
+pub(crate) fn candle_light(clock: f32, phase: f32) -> LinearRgba {
+    let g = 0.80 + 0.16 * (((clock * 1.3 + phase) * TAU).sin() * 6.0).round() / 6.0;
+    LinearRgba::rgb(g, g * 0.72, g * 0.42)
 }
 
-/// One of the lights going round it.
+fn lit(wa: &WorldAssets, (_, art, [r, g, b]): (&str, &'static str, [f32; 3])) -> StandardMaterial {
+    StandardMaterial { emissive: LinearRgba::rgb(r, g, b), ..meld_client::hd2d::sprite_material(Color::WHITE, wa.server.load(art)) }
+}
+
+/// One of the lights going round it: which of them, and which of [`LIGHTS`].
 #[derive(Component)]
-pub(crate) struct GraveLight(usize);
+pub(crate) struct GraveLight(usize, usize);
 
 /// The picture over the boss's own canvas, and over a world unit.
 const ON_IT: f32 = 24.0 / 248.0;
 const ALONE: f32 = 24.0 / 32.0 / SPRITE_QUAD_HEIGHT;
 
-fn steps(c: &CombatantView) -> usize {
-    c.statuses.iter().find_map(|s| s.strip_prefix(DEAD_TOKEN)?.parse().ok()).unwrap_or(0)
+/// Which of [`LIGHTS`] each place in the ring holds.
+fn ring(c: &CombatantView) -> Vec<usize> {
+    let many = |token: &str| c.statuses.iter().find_map(|s| s.strip_prefix(token)?.parse().ok()).unwrap_or(0);
+    LIGHTS.iter().enumerate().flat_map(|(kind, l)| vec![kind; many(l.0)]).collect()
 }
 
 /// Where light `k` of `n` is, over its canvas. Half the way round is behind it.
@@ -76,15 +95,16 @@ pub(crate) fn light_the_graves(
     bodies: Query<(Entity, &SpriteQuad)>,
     mut lights: Query<(Entity, &GraveLight, &mut Transform)>,
 ) {
-    let him = battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && steps(c) > 0);
+    let him = battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && !ring(c).is_empty());
     let Some((him, wa)) = him.zip(wa) else {
         lights.iter().for_each(|(e, ..)| commands.entity(e).despawn());
         return;
     };
-    let n = steps(him);
+    let kinds = ring(him);
+    let n = kinds.len();
     let mut there = HashSet::new();
     for (e, light, mut tf) in &mut lights {
-        if light.0 >= n {
+        if kinds.get(light.0) != Some(&light.1) {
             commands.entity(e).despawn();
             continue;
         }
@@ -97,16 +117,16 @@ pub(crate) fn light_the_graves(
     let Some((body, _)) = bodies.iter().find(|(_, q)| q.id == him.id) else { return };
     for k in (0..n).filter(|k| !there.contains(k)) {
         commands.entity(body).with_child((
-            GraveLight(k),
+            GraveLight(k, kinds[k]),
             Mesh3d(wa.sprite_quad.clone()),
-            MeshMaterial3d(mats.add(lit(&wa))),
+            MeshMaterial3d(mats.add(lit(&wa, LIGHTS[kinds[k]]))),
             Transform::from_xyz(0.0, 0.0, 0.12).with_scale(Vec3::splat(1e-3)),
             bevy::light::NotShadowCaster,
         ));
     }
 }
 
-/// One of the lights running from a headstone to its ghost.
+/// One of the lights running from a headstone to its ghost, or from a hero to what is draining them.
 #[derive(Component)]
 pub(crate) struct Strand {
     ghost: String,
@@ -128,7 +148,7 @@ pub(crate) fn tie_the_ghosts(
     let at: HashMap<&str, Vec3> = actors.iter().map(|(_, a, tf)| (a.id.as_str(), tf.translation)).collect();
     let tied = |ghost: &str| {
         let c = battle.view(ghost).filter(|c| c.hp > 0)?;
-        let stone = battle.view(stone_of(c)?).filter(|s| s.hp > 0)?;
+        let stone = battle.view(tied_to(c)?).filter(|s| s.hp > 0)?;
         Some(*at.get(stone.id.as_str())? - *at.get(ghost)?)
     };
     let mut drawn = HashSet::new();
@@ -148,7 +168,7 @@ pub(crate) fn tie_the_ghosts(
             commands.entity(e).with_child((
                 Strand { ghost: actor.id.clone(), k },
                 Mesh3d(wa.sprite_quad.clone()),
-                MeshMaterial3d(mats.add(lit(&wa))),
+                MeshMaterial3d(mats.add(lit(&wa, LIGHTS[0]))),
                 Transform::from_scale(Vec3::splat(1e-3)),
                 Billboard,
                 bevy::light::NotShadowCaster,
@@ -290,7 +310,8 @@ mod tests {
             let at: Vec<_> = (0..n).map(|k| light_at(k, n, 2.7)).collect();
             assert!((0..n).all(|a| (0..a).all(|b| at[a].distance(at[b]) > 0.05)), "{n}: two in one place");
         }
-        assert_eq!(steps(&foe("b", &["trial_dead:3"])), 3);
+        assert_eq!(ring(&foe("b", &["trial_dead:3"])), [0, 0, 0]);
+        assert_eq!(ring(&foe("b", &["trial_bowl:1", "trial_prayer:2"])), [1, 1, 2]);
     }
 
     #[test]
@@ -300,7 +321,8 @@ mod tests {
     }
 
     #[test]
-    fn the_light_is_drawn() {
-        assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(LIGHT).exists());
+    fn every_light_is_drawn() {
+        let art = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        assert!(LIGHTS.iter().all(|l| art.join(l.1).exists()));
     }
 }
