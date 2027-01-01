@@ -27,6 +27,7 @@ mod worm;
 mod engine;
 mod garden;
 mod table;
+mod hours;
 mod little;
 mod major;
 mod sorrow;
@@ -143,6 +144,8 @@ pub(crate) enum Kind {
     Dishes = 49,
     Mimic = 50,
     Bill = 51,
+    Late = 52,
+    Round = 53,
 }
 
 impl Kind {
@@ -842,6 +845,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::Gulp),
         answered: Cue::Goblet,
         missed: Cue::Gorge,
+    },
+    Row {
+        boss: "ometus",
+        row: 4,
+        kind: Kind::Late,
+        hold: 1.0,
+        opens: Cue::Rewind,
+        turns: Some(Cue::Tick),
+        bed: Some(Cue::Tick),
+        hit: Some(Cue::JawsSnap),
+        answered: Cue::MomentPass,
+        missed: Cue::StoneShatter,
+    },
+    Row {
+        boss: "ometus",
+        row: 5,
+        kind: Kind::Round,
+        hold: 1.0,
+        opens: Cue::SignalBell,
+        turns: Some(Cue::Tick),
+        bed: Some(Cue::Tick),
+        hit: Some(Cue::Rewind),
+        answered: Cue::MomentPass,
+        missed: Cue::Rewind,
     },
     Row {
         boss: "hindmost",
@@ -1591,6 +1618,8 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Dishes => table::dishes(&scene, page),
         Kind::Mimic => table::mimic(&scene, page),
         Kind::Bill => table::bill(&scene, page),
+        Kind::Late => hours::late(&scene, page),
+        Kind::Round => hours::round(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }

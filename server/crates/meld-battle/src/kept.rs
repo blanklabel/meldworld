@@ -34,6 +34,7 @@ impl Battle {
             Some(Built::Cinders | Built::Parts | Built::Growth) => self.kept().len(),
             Some(Built::Heat) => self.heat(),
             Some(Built::Appetite) => self.appetite(),
+            Some(Built::Past) => self.shades().len(),
             None => 0,
         }
     }

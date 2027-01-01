@@ -149,10 +149,16 @@ pub enum Watch {
     /// A blow for everything each hero has had, one at a time and the next on [`MARK_TOKEN`]. A guard
     /// pays for it.
     Bill,
+    /// Blows he has struck already, each on a clock of its own over the hero it is for
+    /// ([`crate::statuses::LATE_TOKEN`]). A guard meets one and is spent on it.
+    Overdue,
+    /// While the hours are lit ([`HOLD_TOKEN`]) he sees what each hero does, and then does it all back
+    /// in the same order: a blow for whoever struck one ([`OWES_TOKEN`]), which a guard meets.
+    Replays,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 46] = [
+    pub const ALL: [Watch; 48] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -199,6 +205,8 @@ impl Watch {
         Watch::Dishes,
         Watch::Mimic,
         Watch::Bill,
+        Watch::Overdue,
+        Watch::Replays,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -250,6 +258,8 @@ impl Watch {
             Watch::Dishes => "dishes",
             Watch::Mimic => "mimic",
             Watch::Bill => "bill",
+            Watch::Overdue => "overdue",
+            Watch::Replays => "replays",
         }
     }
 
@@ -280,7 +290,7 @@ impl Watch {
     pub fn bars(self, tell: crate::abilities::Tell) -> bool {
         use crate::abilities::Tell;
         use Watch::*;
-        let holds = matches!(self, Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Burrows | Among | Sinks | Reach | Both | Inhale | ColdStart | Express | Dishes | Mimic | Bill);
+        let holds = matches!(self, Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Burrows | Among | Sinks | Reach | Both | Inhale | ColdStart | Express | Dishes | Mimic | Bill | Overdue | Replays);
         let strikes = matches!(self, Plates | Brace | Timing | Feed | Hands | Chained | Wings | Burrows | Among | Prey | Poles | Holds | Sinks | Reach | Patched | Passed | Both | Inhale | ColdStart | Mimic);
         match tell {
             Tell::Plates | Tell::Eye => holds,
@@ -453,6 +463,13 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "slake", look: Some("flushed"), line: "He has been counting", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "slake", look: Some("porcelain"), line: "That was never his face", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "slake", look: Some("starving"), line: "All of it, and he is still hungry", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: Some("signalled"), line: "You have been here before", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: Some("overgrown"), line: "Her garden was always here", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: Some("feasting"), line: "Sit. You sat here yesterday", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: Some("sanded"), line: "It is later than it was", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: Some("noon"), line: "Every clock here says the same", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "ometus", look: Some("undone"), line: "No. That never happened", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
@@ -571,6 +588,8 @@ pub enum Built {
     Growth,
     /// Everything he has talked the party into, and what Velvetmaw brings him.
     Appetite,
+    /// The others' shades, each that has beaten the party.
+    Past,
 }
 
 pub fn builds(boss: &str) -> Option<Built> {
@@ -583,6 +602,7 @@ pub fn builds(boss: &str) -> Option<Built> {
         "termina" => Some(Built::Parts),
         "nestiph" => Some(Built::Growth),
         "slake" => Some(Built::Appetite),
+        "ometus" => Some(Built::Past),
         _ => None,
     }
 }
@@ -594,6 +614,36 @@ pub fn bodies_of(boss: &str) -> Option<Bodies> {
         Some(Built::Cinders) => Some(Bodies { name: "Cinder", count: 1, acts: false }),
         _ => trials_of(boss).find_map(|t| t.bodies),
     }
+}
+
+/// He gets up once, after the last stage but one, and only falls in the last.
+pub fn gets_up_again(boss: &str) -> bool {
+    boss == crate::bosses::LAST
+}
+
+/// Whose move it was before it was his.
+pub fn shade_of(watch: Watch) -> Option<&'static str> {
+    match watch {
+        Watch::Signals => Some("termina"),
+        Watch::Pods => Some("nestiph"),
+        Watch::Feed => Some("slake"),
+        _ => None,
+    }
+}
+
+/// `trial_shade:<boss>` on him, for each that stays.
+pub const SHADE_TOKEN: &str = "trial_shade:";
+/// `trial_owes:<n>` on a hero: how many blows are coming back to them.
+pub const OWES_TOKEN: &str = "trial_owes:";
+/// The status effect as he gets up.
+pub const NOT_FALLEN_STATUS: &str = "trial_not_fallen";
+
+pub fn shades_on<S: AsRef<str>>(statuses: &[S]) -> impl Iterator<Item = &str> {
+    statuses.iter().filter_map(|s| s.as_ref().strip_prefix(SHADE_TOKEN))
+}
+
+pub fn owes_on<S: AsRef<str>>(statuses: &[S]) -> usize {
+    number_on(statuses, OWES_TOKEN)
 }
 
 pub const VELVETMAW: &str = "Velvetmaw";
@@ -1406,7 +1456,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "ometus",
-        opens: Opens::Every,
+        opens: Opens::Stage(1),
         mode: Mode::Acts,
         watch: Watch::Echo,
         shell: false,
@@ -1419,7 +1469,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "ometus",
-        opens: Opens::AtInjured,
+        opens: Opens::Stage(2),
         mode: Mode::Acts,
         watch: Watch::Signals,
         shell: true,
@@ -1432,7 +1482,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "ometus",
-        opens: Opens::AtInjured,
+        opens: Opens::Stage(3),
         mode: Mode::Channel,
         watch: Watch::Pods,
         shell: true,
@@ -1445,7 +1495,7 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "ometus",
-        opens: Opens::AtInjured,
+        opens: Opens::Stage(4),
         mode: Mode::Acts,
         watch: Watch::Feed,
         shell: true,
@@ -1455,6 +1505,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "His table is laid again",
         answered_text: "The plate is pushed away",
         missed_text: "The feast is never right",
+    },
+    Trial {
+        boss: "ometus",
+        opens: Opens::Stage(5),
+        mode: Mode::Acts,
+        watch: Watch::Overdue,
+        shell: false,
+        missed: Missed::PaidOnTheWay,
+        bodies: None,
+        quick: false,
+        tell: "I struck you a while ago",
+        answered_text: "The hour passes over empty",
+        missed_text: "It was over before it began",
+    },
+    Trial {
+        boss: "ometus",
+        opens: Opens::Stage(6),
+        mode: Mode::Acts,
+        watch: Watch::Replays,
+        shell: false,
+        missed: Missed::PaidOnTheWay,
+        bodies: None,
+        quick: false,
+        tell: "Again, and always again",
+        answered_text: "The circle is left open",
+        missed_text: "Round it comes, as before",
     },
     Trial {
         boss: "hindmost",
@@ -1632,6 +1708,9 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Mimic if shown_on(boss) == Some(PLATE) => Answer::Strike,
         Watch::Mimic => Answer::Defend,
         Watch::Bill if bill_on(hero) == 0 => Answer::Strike,
+        Watch::Overdue if hero.iter().any(|s| s.as_ref().starts_with(crate::statuses::LATE_TOKEN)) => Answer::Defend,
+        Watch::Replays if !holds && owes_on(hero) > 0 => Answer::Defend,
+        Watch::Overdue | Watch::Replays => Answer::Strike,
         Watch::Bill => Answer::Defend,
         Watch::Brace if marked => Answer::Defend,
         Watch::Brace => Answer::Strike,
@@ -1672,7 +1751,7 @@ mod tests {
                 Plates | Patched | Brace | Hands | Chained | Poles | Holds => (false, false, true),
                 Prey | Passed => (false, false, true),
                 Timing | Feed | Echo | Wings | Among | Burrows | Sinks | Reach | Both | Inhale | ColdStart | Mimic => (true, true, true),
-                Guards | RefrainStrikes | Silence | Signals | Express | Dishes | Bill => (true, true, false),
+                Guards | RefrainStrikes | Silence | Signals | Express | Dishes | Bill | Overdue | Replays => (true, true, false),
                 Under | Wake | Duet | Verse | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley | Haunted | Seed | Undying | Kneels | Collects | Spikes => (false, false, false),
             };
             assert!(!w.bars(Tell::Jaws), "{w:?}");

@@ -432,11 +432,12 @@ impl Battle {
         let kind = order.kind(psyker);
         let repeats = self.opened().is_some_and(|o| o.last.get(&i) == Some(&kind));
         self.sweetness_goes(i, kind);
+        self.he_sees_it(i, kind);
         let done = match watch {
             Watch::Signals | Watch::Express if guards && mark == Some(i) => 1.0,
             Watch::Signals if guards => -self.opened().map_or(0.0, |o| o.done),
             Watch::Express if guards => self.opened().map_or(0.0, |o| -(o.done % (o.need / 2.0).max(1.0))),
-            Watch::Seed | Watch::Undying | Watch::Bill => 0.0,
+            Watch::Seed | Watch::Undying | Watch::Bill | Watch::Overdue | Watch::Replays => 0.0,
             Watch::Dishes => {
                 let more = match body {
                     Some(dish) => self.takes_a_dish(i, dish),
@@ -738,7 +739,8 @@ impl Battle {
             return None;
         }
         if let Some((n, gone)) = t.stages.now() {
-            let rows: Vec<_> = t.rows.iter().filter(|r| r.opens == Opens::Stage(n) && r.watch != Watch::Undying).copied().collect();
+            let again = |r: &Trial| t.stages.has_got_up() && matches!(r.watch, Watch::Echo | Watch::Replays);
+            let rows: Vec<_> = t.rows.iter().filter(|r| (r.opens == Opens::Stage(n) || again(r)) && r.watch != Watch::Undying).copied().collect();
             return rows.get(gone % rows.len().max(1)).copied().filter(|r| !self.is_dark_for(r));
         }
         let stage = if condition >= Some(Condition::Injured) && t.rows.iter().any(|r| r.opens == Opens::AtInjured) {
@@ -803,7 +805,7 @@ impl Battle {
                     self.summon(boss, b, &f)
                 } else if b.name == trials::VATMOTHER {
                     self.brings_the_vatmother(boss)
-                } else if self.builds() == Some(trials::Built::Growth) {
+                } else if matches!(self.builds(), Some(trials::Built::Growth | trials::Built::Past)) {
                     self.summon(boss, b, &f)
                 } else { self.gather(boss, b, &f) }
             }
@@ -865,6 +867,8 @@ impl Battle {
         let (mark, window) = match row.watch {
             Watch::Mimic => (None, self.takes_the_lead(able.len())),
             Watch::Bill => self.reads_it_out(&able),
+            Watch::Overdue => (None, self.struck_a_while_ago(&able)),
+            Watch::Replays => (None, self.the_hours_light(able.len())),
             Watch::Holds => (None, t_stages.held_ticks + 1),
             Watch::Poles => (pull.ends.first().copied(), t_stages.poles_ticks + t_stages.poles_again_ticks * u64::from(t_stages.poles_bounces) + 1),
             Watch::Spikes => (throws.shots.first().copied(), t_stages.spikes_first_ticks + t_stages.spikes_gap_ticks * throws.of as u64 + 1),
@@ -1100,6 +1104,8 @@ impl Battle {
         self.clears_away();
         self.the_lead_moves_on();
         self.the_bill_is_read(events);
+        self.the_hours_run_out(events);
+        self.it_comes_round(events);
         self.the_choir_breathes_in();
         self.come_home(events);
         self.move_the_finger(events);
@@ -1143,7 +1149,7 @@ impl Battle {
         let (clear, something_opened) = self.the_floor_is_clear();
         let thrown = row.watch == Watch::Spikes && o.throws.shots.is_empty();
         let let_go = row.watch == Watch::Holds && o.grip.of.is_empty();
-        let finished = self.he_has_finished(o);
+        let finished = self.he_has_finished(o).or_else(|| self.time_is_up(o));
         let over = finished.is_some() || let_go || thrown || o.pull.met.is_some() || gorged || none_left || spent || dug || drained || o.hunt.over || o.reach.over(&t.stages.tune) || o.fire.over(&t.stages.tune) || o.dive.over || self.she_starts(o) || withered || opens || clear || self.tick_count >= o.ends_at;
         // A fading hero may never get another turn. With nobody else up, one of them must answer.
         let here = |f: &&Fighter| f.kind == CombatantKind::Player && f.alive && !f.away;
@@ -1178,7 +1184,7 @@ impl Battle {
             Watch::Signals | Watch::Express => o.done >= o.need,
             Watch::ColdStart => self.kept().is_empty(),
             Watch::Seed => withered,
-            Watch::Dishes | Watch::Mimic | Watch::Bill => finished == Some(true),
+            Watch::Dishes | Watch::Mimic | Watch::Bill | Watch::Overdue | Watch::Replays => finished == Some(true),
             Watch::Undying => clear && !something_opened,
             Watch::Wavers => {
                 let held = o.heroes > 1 && o.mark.is_some_and(|m| t.stance.contains(&m));
@@ -1208,14 +1214,14 @@ impl Battle {
             }
         };
         let void = !self.fighters[boss].alive
-            || (self.at_its_least(boss) && row.watch != Watch::Undying)
+            || (self.at_its_least(boss) && row.watch != Watch::Undying && !t.stages.asks_to_the_end())
             || self.is_dark_for(row)
             || self.a_hand_is_lost(o)
             || self.nobody_was_asked(o)
             || (let_go && o.grip.took == 0 && !o.grip.guarded)
             || (self.fighters[boss].condition() == Some(Condition::Extremis) && t.stages.now().is_none())
             || self.fighters[boss].fade.is_some()
-            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Burrows | Watch::Prey | Watch::Poles | Watch::Spikes | Watch::Passed | Watch::Under | Watch::Bill)).is_some_and(|m| {
+            || o.mark.filter(|_| !matches!(row.watch, Watch::Hands | Watch::Volley | Watch::Wings | Watch::Burrows | Watch::Prey | Watch::Poles | Watch::Spikes | Watch::Passed | Watch::Under | Watch::Bill | Watch::Replays)).is_some_and(|m| {
                 let f = &self.fighters[m];
                 let helpless = match row.watch {
                     Watch::Marked | Watch::Brace | Watch::Wavers => !self.can_answer(m),
@@ -1247,13 +1253,19 @@ impl Battle {
             (false, _) => {
                 let kept = self.kept();
                 let mut falls = if self.builds().is_none() { o.bodies.clone() } else if answered && !self.choir() { kept } else { Vec::new() };
-                if row.bodies.is_some_and(|b| b.name == trials::COGWRIGHT) || matches!(self.builds(), Some(trials::Built::Growth | trials::Built::Appetite)) {
+                if row.bodies.is_some_and(|b| b.name == trials::COGWRIGHT) || matches!(self.builds(), Some(trials::Built::Growth | trials::Built::Appetite | trials::Built::Past)) {
                     falls.extend(&o.bodies);
                 }
                 self.bodies_fall(&falls)
             }
         };
         self.leaves_lying(&o, answered || void);
+        if !void {
+            self.a_shade_stays(row, answered);
+        }
+        if row.watch == Watch::Overdue {
+            self.show_again();
+        }
         if answered && row.watch == Watch::Undying {
             let mut effects = vec![self.trial_effect(boss, "trial_answered")];
             effects.extend(fallen);
@@ -1538,6 +1550,7 @@ impl Battle {
             on_boss.push(trials::OPEN_TOKEN.to_string());
         }
         on_boss.extend(t.stages.worn(self.tick_count, f64::from(fighters[t.boss].hp) / f64::from(fighters[t.boss].max_hp.max(1)), self.built()));
+        on_boss.extend(self.shades().iter().filter_map(|w| trials::shade_of(*w)).map(|s| format!("{}{s}", trials::SHADE_TOKEN)));
         if t.stages.worm.cracks > 0 {
             on_boss.push(format!("{}{}", trials::CRACKS_TOKEN, t.stages.worm.cracks));
         }
@@ -1550,7 +1563,7 @@ impl Battle {
         if let Some((hero, fed)) = self.seed_worn() {
             wanted.entry(hero).or_default().push(format!("{}{fed}", trials::SEED_TOKEN));
         }
-        for (who, token) in self.table_worn() {
+        for (who, token) in self.table_worn().into_iter().chain(self.hours_worn()) {
             wanted.entry(who).or_default().push(token);
         }
         for voice in self.singing() {
@@ -1595,6 +1608,7 @@ impl Battle {
                 Watch::Inhale => o.draw.spills,
                 Watch::ColdStart => o.current.lit,
                 Watch::Mimic => self.he_shows().is_some_and(|(_, counts)| counts),
+                Watch::Replays => self.hours_are_lit(),
                 _ => false,
             };
             let need = o.need + o.tighter(&t.tune);
@@ -1615,6 +1629,7 @@ impl Battle {
                 Watch::Spikes => Some((o.throws.shots.len() as f64 / o.throws.of.max(1) as f64, None)),
                 Watch::Poles => None,
                 Watch::Dishes | Watch::Mimic | Watch::Bill => self.left_of_it(o).map(|left| (left, None)),
+                Watch::Overdue | Watch::Replays => self.hours_left(o).map(|left| (left, None)),
                 Watch::Holds => Some((o.grip.of.len() as f64 / o.grip.all.max(1) as f64, None)),
                 Watch::Collects => Some((o.bowl.reaches.len() as f64 / o.bowl.of.max(1) as f64, None)),
                 Watch::Passed => Some((to_go(o.fire.been as f64, t.stages.tune.fire_jumps as f64).0, None)),
@@ -1695,6 +1710,7 @@ impl Battle {
                 Watch::ColdStart => (o.current.from, o.turns_at),
                 Watch::Seed => (o.turns_at.saturating_sub(t.stages.tune.seed_every_ticks).max(o.began_at), o.turns_at),
                 Watch::Mimic | Watch::Bill => self.his_clock(o).unwrap_or((o.began_at, o.ends_at)),
+                Watch::Replays => self.round_clock().unwrap_or((o.began_at, o.ends_at)),
                 Watch::Undying => self.next_opens().unwrap_or((o.began_at, o.ends_at)),
                 Watch::Inhale if o.draw.full => (o.draw.from, o.ends_at),
                 Watch::Inhale => (o.began_at, o.ends_at),
@@ -1771,6 +1787,8 @@ impl Battle {
                 | Watch::Inhale
                 | Watch::Dishes
                 | Watch::Bill
+                | Watch::Overdue
+                | Watch::Replays
                 | Watch::Volley => t.stance.iter().copied().collect(),
                 Watch::RefrainStrikes | Watch::Feed => o.braced.iter().filter(|(_, held)| **held).map(|(i, _)| *i).collect(),
                 _ => Vec::new(),
@@ -2285,30 +2303,6 @@ pub(super) mod tests {
         strike(&mut battle, "h0");
         assert!(hp(&battle) < whole);
         assert_eq!(said(&run_out(&mut battle), "trial_missed"), 1);
-    }
-
-    #[test]
-    fn wounded_the_last_boss_takes_the_others_moves_in_turn_and_faster() {
-        let b = balance();
-        let mut battle = wounded("ometus", party(4), &b);
-        let mut asked = Vec::new();
-        for _ in 0..3 {
-            let i = at(&battle, "boss");
-            battle.trial.as_mut().unwrap().next_at = 0;
-            battle.fighters[i].gauge = 1.0;
-            battle.tick();
-            let o = battle.opened().unwrap();
-            asked.push(o.row.watch);
-            let usual = match o.row.watch {
-                Watch::Signals => b.boss_trials.signals_window_ticks,
-                Watch::Pods => b.boss_trials.pods_window_ticks,
-                _ => b.boss_trials.feed_window_ticks,
-            };
-            assert!(o.ends_at - o.began_at < usual, "{:?}", o.row.watch);
-            run_out(&mut battle);
-        }
-        asked.sort_by_key(|w| w.token());
-        assert_eq!(asked, [Watch::Feed, Watch::Pods, Watch::Signals]);
     }
 
     #[test]
