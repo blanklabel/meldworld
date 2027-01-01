@@ -34,7 +34,7 @@ The rows before are from before DG-217 made every boss act 1.7 times as often; t
 | Ironmaw, floor 8 | before | 80 won, 0:32 | 80 won, 0:42 | 71 won |
 | | in stages | 80 won, 1:01 | 53 won, 1:35 | 18 won |
 | Mire Drowned, floor 8 | before | 76 of 77, 0:43 | 72 of 76, 0:39 | 69 of 75 |
-| | in two stages | 172 of 224, 1:04 | 93 of 225, 1:03 | 64 of 219 |
+| | in two stages | 169 of 224, 1:02 | 80 of 225, 0:57 | 67 of 219 |
 
 ## The shape of every fight
 
