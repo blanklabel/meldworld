@@ -34,6 +34,9 @@ mod kept;
 mod scrap;
 mod choir;
 mod cinders;
+mod parts;
+#[cfg(test)]
+mod parts_tests;
 mod worm;
 mod gloam;
 #[cfg(test)]
@@ -5750,6 +5753,7 @@ impl Battle {
         self.call_another(actor_i);
         self.picks_one_up(actor_i);
         self.grows_hotter(actor_i);
+        self.bolts_another_on(actor_i);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }
@@ -5834,7 +5838,9 @@ impl Battle {
             roll -= w;
         }
         // The remaining weight band is the basic attack (also the flee check).
-        self.resolve_monster_turn(actor_i)
+        let blow = self.resolve_monster_turn(actor_i);
+        self.the_piston_follows(actor_i);
+        blow
     }
 
     /// Commit to ability `idx`: cooldown starts now; a telegraphed ability

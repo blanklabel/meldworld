@@ -102,10 +102,16 @@ pub enum Watch {
     /// Its fire climbs to its mouth ([`RING_TOKEN`]). A blow while it is at a broken ring
     /// ([`HOLD_TOKEN`]) lets some out, and any other drives it on. At the mouth everybody guards.
     Inhale,
+    /// She is off. A current goes from one part of her to the next, and only a blow aimed at the one
+    /// it is in ([`HOLD_TOKEN`], [`BARE_TOKEN`]) tells. Any other at a part shocks whoever struck.
+    /// She starts on whatever is left.
+    ColdStart,
+    /// As `Signals`, lit twice over. A guard out of turn puts out only the half they are in.
+    Express,
 }
 
 impl Watch {
-    pub const ALL: [Watch; 31] = [
+    pub const ALL: [Watch; 33] = [
         Watch::Plates,
         Watch::Wake,
         Watch::Brace,
@@ -137,6 +143,8 @@ impl Watch {
         Watch::Both,
         Watch::Under,
         Watch::Inhale,
+        Watch::ColdStart,
+        Watch::Express,
     ];
 
     /// Value of the boss's `trial:<watch>` status.
@@ -173,6 +181,8 @@ impl Watch {
             Watch::Both => "both",
             Watch::Under => "under",
             Watch::Inhale => "inhale",
+            Watch::ColdStart => "cold_start",
+            Watch::Express => "express",
         }
     }
 
@@ -193,6 +203,7 @@ impl Watch {
                 | Watch::Volley
                 | Watch::Prey
                 | Watch::Under
+                | Watch::Express
         )
     }
 
@@ -200,8 +211,8 @@ impl Watch {
     pub fn bars(self, tell: crate::abilities::Tell) -> bool {
         use crate::abilities::Tell;
         use Watch::*;
-        let holds = matches!(self, Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Among | Reach | Both | Inhale);
-        let strikes = matches!(self, Plates | Brace | Timing | Feed | Hands | Chained | Wings | Among | Prey | Reach | Patched | Passed | Both | Inhale);
+        let holds = matches!(self, Guards | RefrainStrikes | Silence | Timing | Signals | Feed | Echo | Wings | Among | Reach | Both | Inhale | ColdStart | Express);
+        let strikes = matches!(self, Plates | Brace | Timing | Feed | Hands | Chained | Wings | Among | Prey | Reach | Patched | Passed | Both | Inhale | ColdStart);
         match tell {
             Tell::Plates | Tell::Eye => holds,
             // Nobody may guard twice running in an echo, and a swelling leaves them little else.
@@ -217,7 +228,7 @@ impl Watch {
 
     /// Its bodies stand unhurt until it closes.
     pub fn bodies_are_proof(self) -> bool {
-        matches!(self, Watch::Bare | Watch::Pods | Watch::Among)
+        matches!(self, Watch::Bare | Watch::Pods | Watch::Among | Watch::ColdStart)
     }
 
     pub fn goes_home(self) -> bool {
@@ -254,6 +265,8 @@ pub enum Missed {
     BothEndsPay,
     /// Nothing more: it was paid for on the way.
     PaidOnTheWay,
+    /// She heals `start_heal` for each part still on her.
+    StartsOnWhatIsLeft,
 }
 
 /// What a trial about bodies summons. A boss that keeps them ([`builds`]) makes up the number.
@@ -350,6 +363,9 @@ pub const STAGES: &[Stage] = &[
     Stage { boss: "ashenleviathan", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "ashenleviathan", look: Some("risen"), line: "The floor under it has gone soft", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "ashenleviathan", look: Some("drawing"), line: "Every ring of it is alight", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "termina", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "termina", look: Some("stoked"), line: "She opens like the door of a furnace", weak: &[], tough: &[], only_now: &[] },
+    Stage { boss: "termina", look: Some("cold"), line: "All stop", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: None, line: "", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some(RAIN_LOOK), line: "I'm so lonely", weak: &[], tough: &[], only_now: &[] },
     Stage { boss: "weepingcolossus", look: Some("bright"), line: "Free me from my shame", weak: &[], tough: &[], only_now: &[] },
@@ -384,6 +400,8 @@ pub enum Built {
     Cinders,
     /// Its rings, lit from the tail up.
     Heat,
+    /// What is bolted to her ([`PARTS`]), each giving her something until it is broken off.
+    Parts,
 }
 
 pub fn builds(boss: &str) -> Option<Built> {
@@ -393,6 +411,7 @@ pub fn builds(boss: &str) -> Option<Built> {
         "choirmother" => Some(Built::Voices),
         "pyrewarden" => Some(Built::Cinders),
         "ashenleviathan" => Some(Built::Heat),
+        "termina" => Some(Built::Parts),
         _ => None,
     }
 }
@@ -405,6 +424,19 @@ pub fn bodies_of(boss: &str) -> Option<Bodies> {
         _ => trials_of(boss).find_map(|t| t.bodies),
     }
 }
+
+pub const COGWRIGHT: &str = "Cogwright";
+pub const LAMP: &str = "Lamp";
+pub const PISTON: &str = "Piston";
+pub const BOILER: &str = "Boiler";
+/// In the order they go on.
+pub const PARTS: [&str; 3] = [LAMP, PISTON, BOILER];
+/// `trial_heat:<n>` on a Boiler, 1 to 3: how near it is to bursting.
+pub const HEAT_TOKEN: &str = "trial_heat:";
+/// The status effect as it does.
+pub const BURST_STATUS: &str = "trial_burst";
+/// The status effect on whatever the Cogwright has just seen to.
+pub const MENDED_STATUS: &str = "trial_mended";
 
 /// `trial_built:<n>`: how much of it the boss has now.
 pub const BUILT_TOKEN: &str = "trial_built:";
@@ -842,8 +874,8 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "termina",
-        opens: Opens::Every,
-        mode: Mode::Channel,
+        opens: Opens::Stage(1),
+        mode: Mode::Acts,
         watch: Watch::Signals,
         shell: true,
         missed: Missed::HitsAll,
@@ -855,8 +887,8 @@ pub const TRIALS: &[Trial] = &[
     },
     Trial {
         boss: "termina",
-        opens: Opens::AtInjured,
-        mode: Mode::Channel,
+        opens: Opens::Stage(2),
+        mode: Mode::Acts,
         watch: Watch::Body,
         shell: true,
         missed: Missed::HealsTheBoss,
@@ -865,6 +897,32 @@ pub const TRIALS: &[Trial] = &[
         tell: "The Cogwright climbs out of the works",
         answered_text: "Nobody is left to wind her",
         missed_text: "The Cogwright sets her right",
+    },
+    Trial {
+        boss: "termina",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::ColdStart,
+        shell: true,
+        missed: Missed::StartsOnWhatIsLeft,
+        bodies: None,
+        quick: false,
+        tell: "Something in her is still turning over",
+        answered_text: "The last of it winds down",
+        missed_text: "It catches, and all of her lights up",
+    },
+    Trial {
+        boss: "termina",
+        opens: Opens::Stage(3),
+        mode: Mode::Acts,
+        watch: Watch::Express,
+        shell: true,
+        missed: Missed::HitsAll,
+        bodies: None,
+        quick: false,
+        tell: "The last train is on the line",
+        answered_text: "The last train goes by, and is gone",
+        missed_text: "The last train stops for nobody",
     },
     Trial {
         boss: "nestiph",
@@ -1150,6 +1208,10 @@ pub fn answer<B: AsRef<str>, H: AsRef<str>>(boss: &[B], hero: &[H]) -> Option<An
         Watch::Inhale if holds => Answer::Strike,
         Watch::Inhale if ring_on(boss) >= MOUTH => Answer::Defend,
         Watch::Inhale => Answer::HoldFire,
+        Watch::ColdStart if holds => Answer::StrikeTheBare,
+        Watch::ColdStart => Answer::HoldFire,
+        Watch::Express if marked => Answer::Defend,
+        Watch::Express => Answer::Free,
         Watch::Brace if marked => Answer::Defend,
         Watch::Brace => Answer::Strike,
         Watch::Bare | Watch::Pods => Answer::StrikeTheBare,
@@ -1184,8 +1246,8 @@ mod tests {
             let (guard, plates, swell) = match w {
                 Plates | Patched | Brace | Hands | Chained => (false, false, true),
                 Prey | Passed => (false, false, true),
-                Timing | Feed | Echo | Wings | Among | Reach | Both | Inhale => (true, true, true),
-                Guards | RefrainStrikes | Silence | Signals => (true, true, false),
+                Timing | Feed | Echo | Wings | Among | Reach | Both | Inhale | ColdStart => (true, true, true),
+                Guards | RefrainStrikes | Silence | Signals | Express => (true, true, false),
                 Under | Wake | Duet | Verse | Bare | Marked | Body | Pods | Homeward | Homecoming | Wavers | Volley => (false, false, false),
             };
             assert!(!w.bars(Tell::Jaws), "{w:?}");
@@ -1281,7 +1343,7 @@ mod tests {
     fn the_token_round_trips_and_a_watch_that_wants_strikes_is_answered_by_one() {
         for w in Watch::ALL {
             assert_eq!(open_on(&[format!("trial:{}", w.token())]), Some(w));
-            let arm = if matches!(w, Watch::Reach | Watch::Inhale) { HOLD_TOKEN } else { "" };
+            let arm = if matches!(w, Watch::Reach | Watch::Inhale | Watch::ColdStart) { HOLD_TOKEN } else { "" };
             let on = [format!("trial:{}", w.token()), "trial_count:2".to_string(), arm.to_string()];
             let struck = [&[][..], &[GUARD_TOKEN], &[MARK_TOKEN], &[CALLED_TOKEN], &[TIED_TOKEN, TAUT_TOKEN]].iter().any(|hero| {
                 use Answer::*;

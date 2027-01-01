@@ -352,6 +352,17 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.26, 0.21, 0.13) * lost,
             ..plain
         },
+        Kind::Cold => Look {
+            tint: Vec3::new(0.80, 0.94, 1.16),
+            saturation: mix(0.35, 1.0, lost),
+            dark: 0.80,
+            light: 0.84,
+            spot: boss.lerp(middle, 0.3),
+            radius: 0.50,
+            spared: 0.7,
+            flare: Vec3::new(0.42, 0.26, 0.10) * lost,
+            ..plain
+        },
         Kind::Cog => Look {
             tint: Vec3::new(1.14, 0.94, 0.66),
             saturation: mix(0.60, 0.40, won),

@@ -343,6 +343,9 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
         .filter(|c| c.hp > 0 && c.monster_kind.as_deref() != Some("Chorister"))
         .min_by_key(|c| c.hp)
         .map_or(boss, |c| &c.combatant_id);
+    // Her parts are weaker than he is, and he is the one to stop.
+    let mender = foes.iter().find(|c| c.hp > 0 && c.monster_kind.as_deref() == Some(trials::COGWRIGHT));
+    let weakest = mender.map_or(weakest, |c| &c.combatant_id);
     let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
     let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
     let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;
@@ -889,7 +892,7 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
     let mut asked: std::collections::HashMap<Watch, u32> = std::collections::HashMap::new();
     for cell in BOSSES.iter().chain(MAJOR).copied().chain([HIDDEN, ("briarlord", 5)]) {
         // Most of them fall to these before many moves have closed.
-        let soon_over = cell == HIDDEN || cell.0 == "pyrewarden";
+        let soon_over = cell == HIDDEN || ["pyrewarden", "termina"].contains(&cell.0);
         let fights = if soon_over { FIGHTS } else { FEW };
         for (name, classes) in every_party() {
             for (watch, right, of) in verdicts(&b, cell, &classes, Play::Auto, fights) {

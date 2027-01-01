@@ -57,6 +57,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("welded") => [Cue::FireWhoosh, Cue::PlatesClang],
         Some("unlit") => [Cue::FireWhoosh, Cue::FireOut],
         Some("cloaked") => [Cue::FireBurst, Cue::FireWhoosh],
+        Some("stoked") => [Cue::CogWind, Cue::FireBurst],
+        Some("cold") => [Cue::FireOut, Cue::CogSnap],
         Some("risen") => [Cue::StoneCrack, Cue::StoneShatter],
         Some("drawing") => [Cue::BreathIn, Cue::FireBurst],
         Some("gilt") => [Cue::StoneCrack, Cue::SongSwell],

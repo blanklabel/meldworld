@@ -39,6 +39,7 @@ use net::{ClientCmd, CombatantView, EntityKind, GearLine, Net, SkillLine};
 mod ambient; // client-side decorative life: world-snapped grass scatter + biome motes
 mod builder;
 mod battle; // ATB command panel, party HUD, 3D arena + camera, per-class kits
+mod bolted;
 mod boss_glyphs; // generated: the boss words' letter widths
 mod ability_scene;
 mod boss_moves;
@@ -1318,7 +1319,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
-                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct, cinders::burn),
+                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct, cinders::burn, bolted::run),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
                 mocks::mock_ability,
