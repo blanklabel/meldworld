@@ -112,6 +112,14 @@ impl Battle {
         }
     }
 
+    /// Beaten through the stage before it could reach for any, it has them all.
+    pub(super) fn never_reached(&mut self) {
+        let all = self.trial.as_ref().filter(|t| t.stages.now() == Some((2, 0))).map_or(0, |t| t.stages.tune.plates_most);
+        if self.builds() == Some(Built::Plates) {
+            self.puts_on(all);
+        }
+    }
+
     fn says_it_has_one(&mut self, boss: usize, events: &mut Vec<Event>) {
         let effects = vec![self.trial_effect(boss, trials::PICKED_UP_STATUS)];
         events.push(Event::Resolved(self.trial_words(boss, None, effects)));
