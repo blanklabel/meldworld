@@ -1295,7 +1295,7 @@ pub fn build_battle(
 
 /// In no list the server pays from, so worth nothing.
 fn trial_body(m: &meld_world::MonsterSpawn, balance: &Balance) -> Option<Fighter> {
-    let kind = meld_proto::trials::trials_of(&m.boss_kind).find_map(|t| t.bodies)?;
+    let kind = meld_proto::trials::bodies_of(&m.boss_kind)?;
     let tune = &balance.boss_trials;
     let share = |of: i32, by: f64| ((f64::from(of) * by).round() as i32).max(1);
     let (atk, speed) =

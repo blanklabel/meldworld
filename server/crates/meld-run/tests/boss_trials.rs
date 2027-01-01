@@ -96,17 +96,20 @@ fn authored_size(boss: &str) -> i64 {
             include_str!("../../meld-dungeon-content/content/delve/sunken_garden.dungeon.toml"),
             "[boss.B1]\nsprite = \"briarlord\"\non_enter_spawn = true\nhp_percent = ".to_string(),
         ),
+        "ashenleviathan" => (
+            include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
+            "[boss.B5]\nsprite = \"ashenleviathan\"\non_enter_spawn = true\nhp_percent = ".to_string(),
+        ),
         _ => (
             include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
             format!("{boss} = "),
         ),
     };
-    let sizes = src.split_once("boss_hp_percent = {").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
+    let sizes = src.split_once("boss_hp_percent = {").filter(|_| boss != "ashenleviathan").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
     match sizes.split_once(&entry) {
         Some((_, v)) => {
             v.split(|c: char| !c.is_ascii_digit()).next().and_then(|v| v.parse().ok()).expect("a number")
         }
-        None if boss == "ashenleviathan" => 100,
         None => panic!("{boss} has no authored size"),
     }
 }
@@ -334,7 +337,12 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], draughts: &mut i32, 
     let wearing = |of: &[Combatant], token: &str| {
         of.iter().find(|c| c.statuses.iter().any(|s| s == token)).map(|c| c.combatant_id.clone())
     };
-    let weakest = foes.iter().filter(|c| c.hp > 0).min_by_key(|c| c.hp).map_or(boss, |c| &c.combatant_id);
+    let weakest = foes
+        .iter()
+        // Nothing kills one of those.
+        .filter(|c| c.hp > 0 && c.monster_kind.as_deref() != Some("Chorister"))
+        .min_by_key(|c| c.hp)
+        .map_or(boss, |c| &c.combatant_id);
     let asked = trials::answer(&foes[0].statuses, &h.me.statuses);
     let secs = foes[0].statuses.iter().find_map(|s| s.strip_prefix("trial_secs:")?.parse().ok());
     let early = play == Play::Delays && secs.unwrap_or(0) > LAST_MOMENT;

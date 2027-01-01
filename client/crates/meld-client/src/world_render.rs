@@ -566,7 +566,7 @@ pub(crate) fn boss_clips(key: &str) -> &'static [(&'static str, usize, bool)] {
         "ironmaw" => &[("walk", 8, true), ("attack", 8, false), ("devour", 8, false), ("reactor_roar", 8, false)],
         "weepingcolossus" => &[("walk", 8, true), ("attack", 8, true), ("chain_sweep", 8, true), ("sorrow_quake", 8, true)],
         "miredrowned" => &[("walk", 8, true), ("attack", 8, true)],
-        "ashenleviathan" => &[("walk", 8, true), ("attack", 8, true), ("cinder_charge", 8, true)],
+        "ashenleviathan" => &[("walk", 8, true), ("attack", 8, false), ("cinder_charge", 8, false)],
         // The barrow's fae court: walk + attack, no ability art yet, so its kit
         // falls through to the attack clip.
         "briarlord" => &[("walk", 8, true), ("attack", 8, true)],

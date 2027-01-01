@@ -117,6 +117,9 @@ mod soft_focus; // DG-61: the far and near edges of the picture go soft undergro
 mod sfx; // one-shot sound cues, all synthesized (assets/sfx/*.ogg)
 mod changing; // a boss whose fight has stages, changing its look
 mod gloam; // DG-209: the Gloamhound's Shades, and the dark they bring
+mod choir; // DG-211: the Choirmother's Choristers
+mod cinders; // DG-212: the Pyrewarden's Cinders
+mod worm; // DG-198: the Ashen Leviathan's rings
 mod chat; // the chat box
 mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
@@ -522,6 +525,7 @@ fn main() {
         .init_resource::<boss_words::BossWords>()
         .init_resource::<allfather::Shape>()
         .init_resource::<changing::Changing>()
+        .init_resource::<worm::Rings>()
         .init_resource::<gloam::Gloom>()
         .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()
@@ -1315,7 +1319,7 @@ fn main() {
                 boss_words::tend_bodies,
                 allfather::wear_his_shape,
                 allfather::walk_them_home,
-                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark),
+                (changing::wear_the_look, changing::grow_what_it_left, changing::shed_tears, gloam::tend_shades, gloam::gather_the_dark, choir::conduct, cinders::burn),
                 (burial::light_the_graves, burial::tie_the_ghosts, burial::go_to_ground, mane::fill_the_mane, flood::raise_the_water),
                 boss_words::drive_boss_words,
                 boss_scene::drive_boss_scene,
@@ -4025,6 +4029,8 @@ mod tests {
         sung_to(&mut b, 1);
         assert_eq!(ids(&b, "h1"), ["m1", "m2", "h2"]);
         assert_eq!(ids(&b, "h2"), plain, "it may not strike itself");
+        b.combatants[3].statuses.iter_mut().filter(|s| *s == "trial:wake").for_each(|s| *s = "trial:duet".into());
+        assert_eq!(ids(&b, "h1"), ["m1", "m2", "h2"], "nor may one who sings along be left to it");
         assert_eq!(aims(&b), usual, "auto-battle aims somewhere new");
 
         // With one enemy the blow used to need no aiming.

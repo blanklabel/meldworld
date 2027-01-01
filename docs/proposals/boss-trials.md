@@ -75,8 +75,14 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **gloamhound**, second stage | `Among`: strike the one with red eyes, once a hero | Acts | yes | 18% to all, and 6% for each wrong blow |
 | **gloamhound**, third stage | `Prey`: whoever it comes for guards, and the others strike while it hangs | Acts | yes | 24% to each it catches with no guard, as it catches them |
 | **rustfang** | `Plates`: every hero's plate up at once | Acts | yes | 18% to all |
-| **choirmother** | `Wake`: a friend's blow on the hero she took | Channel | yes | She heals 8% |
-| **pyrewarden** | `RefrainStrikes`: do not strike it, and guard once | Channel | yes | 12% to all per strike, and per hero who never guarded, to 35% |
+| **rustfang**, second stage | `Reach`: strike while its arm is out for a plate, and at no other time | Acts | no | a plate for it each time, and 10% to whoever struck too soon |
+| **rustfang**, third stage | `Patched`: as `Plates`, for as many as it is wearing | Acts | yes | 18% to all |
+| **choirmother** | `Wake`: a friend's blow on the hero she took | Acts | yes | She heals 8% |
+| **choirmother**, second stage | `Duet`: the same, before the hero has sung for her too often | Acts | yes | She heals 8%, and keeps the voices |
+| **choirmother**, third stage | `Verse`: nobody singing as the breath ends | Acts | no | 6% to all, and 8% for each voice |
+| **pyrewarden** | `RefrainStrikes`: do not strike it, and guard once | Acts | yes | 12% to all per strike, and per hero who never guarded, to 35% |
+| **pyrewarden**, second stage | `Passed`: whoever the fire is on guards, and the others strike | Acts | no | 14% to each hero it burns, as it burns them |
+| **pyrewarden**, third stage | `Both`: the hero who burns as he does strikes three times, and nobody else at all | Acts | yes | 18% to all, and 8% to each other hero who strikes |
 | **sepulcher** | `Body`: break the headstone | Acts | yes | 8% to the held hero each boss turn, then 18% |
 | **sepulcher**, second stage | `Haunted`: break the two headstones and leave their ghosts alone | Acts | yes | The ghosts stay |
 | **sepulcher**, third stage | `Burrows`: strike the grave it is stirring under, three times | Acts | nothing reaches it | 26% to the hero it comes up under, 12% if guarding |
@@ -91,8 +97,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
 | **miredrowned**, second stage | `Holds`: a held hero guards; whoever is free kills what holds the others | Acts | no | 45% to each hero still held with no guard up |
-| **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
-| **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
+| **ashenleviathan** | `Bare`: strike the one bare ring of three | Acts | yes | 11% to all |
+| **ashenleviathan**, second stage | `Under`: whoever it stops under guards | Acts | yes | 24% to that hero, 8% if guarding |
+| **ashenleviathan**, third stage | `Inhale`: strike while its fire is at a broken ring, or all guard when it reaches the mouth | Acts | yes | 11% to each, 6% if guarding |
 | **termina** | `Signals`: whoever is lit guards, one after another | Channel | yes | 18% to all |
 | **termina**, Injured | `Body`: break the Cogwright, who fights | Channel | yes | She heals 8% |
 | **nestiph** | `Pods`: have all three cut at once | Acts | yes | 18% to all |
@@ -131,13 +138,15 @@ to 3% of its HP or two blows from each of them, whichever comes first, so a part
 lasts until that hero acts again, and may be renewed. Held with nobody to help, a hero forces them
 alone by guarding three times.
 
-**The leviathan's scales** rise as three bodies, of which one shows bare hide. A blow on that one counts
+**The leviathan's rings** rise as three bodies, of which one shows bare hide. A blow on that one counts
 and the bare spot moves to another; a blow on a shut one burns the striker for 8%. It wants one
-blow a hero and never fewer than two. All-enemy blows do neither. No scale can be killed, and the
+blow a hero and never fewer than two. All-enemy blows do neither. None can be killed, and the
 leviathan itself is shelled.
 
-**Its breath** draws in for nine seconds, wanting one blow a hero, and is then held for nine. When it
-comes out, every hero able to act must be standing in a guard. Missed, a hero in one still pays only 6%.
+**Its breath** climbs its body a ring at a time, and waits at each ring a party has broken. Three blows
+struck while it waits empty it; one struck at any other time drives it on and makes it take one more.
+If it gets to the mouth, every hero able to act must be standing in a guard before it comes out.
+Missed, a hero in one still pays only 6%.
 
 **Termina's signals** light one hero at a time, and only that hero's guard passes the light on. A
 guard from anybody else sets the line back to the first lamp.
@@ -187,19 +196,21 @@ No new messages. Tokens ride `statuses`:
 
 | Token | On | Meaning |
 |---|---|---|
-| `trial:<watch>` | boss | One is open: `plates`, `wake`, `brace`, `bare`, `breath`, `marked`, `body`, `guards`, `no_strikes`, `silence`, `wait` |
+| `trial:<watch>` | boss | One is open: `plates`, `wake`, `brace`, `bare`, `under`, `inhale`, `marked`, `body`, `guards`, `no_strikes`, `silence`, `wait` |
 | `trial_left:<0-100>` | boss | How much is left to do, exact where it is counted and in tens where not. `plates` can go back up. Absent for `no_strikes` and `silence`, and for `wait` until it cracks |
-| `trial_count:<n>` | boss | Plates, blows or guards still wanted. For `wait`, only once it cracks, and for `breath` only until it is held |
+| `trial_count:<n>` | boss | Plates, blows or guards still wanted. For `wait`, only once it cracks |
 | `trial_offences:<n>` | boss | Strikes or sounds it forbade, or blows struck too soon |
 | `trial_secs:<n>` | boss | Seconds left |
-| `trial_clock:<left>/<of>` | boss | Seconds the words have left to run, of how many. The window, for `wait` the time until it cracks, and for `breath` the half it is in |
+| `trial_clock:<left>/<of>` | boss | Seconds the words have left to run, of how many. The window, for `wait` the time until it cracks, and for `inhale` only once it is at the mouth |
 | `trial_grudge:<n>` | boss | Misses not yet answered for |
 | `trial_rage:<n>` | boss | Steps past `rage_after_ticks` |
 | `trial_mark` | hero | The hero it names, took or holds |
 | `trial_lies_open` | boss | Its move was answered and it lies open |
-| `trial_guard` | hero | Stands in a guard that `plates`, `brace` or `breath` reads |
-| `trial_bare` | body | The scale with its hide showing |
-| `trial_hold` | boss | The breath is in, and held |
+| `trial_guard` | hero | Stands in a guard that `plates`, `brace` or `inhale` reads |
+| `trial_bare` | body | The ring with its hide showing |
+| `trial_hold` | boss | For `inhale`, its fire is at a broken ring |
+| `trial_ring:<n>` | boss | `inhale`: how far its fire has climbed, 10 at the mouth |
+| `trial_cracks:<n>` | boss | Rings of it broken, for the rest of the fight |
 | `summoned` | body | Called by a trial, worth nothing |
 
 - **Opening:** a `Channel` sends `battle.telegraph_started` with the tell and the true end tick; an `Acts`
@@ -232,16 +243,16 @@ No new messages. Tokens ride `statuses`:
   | Briarlord | All but the named hero falls out of focus as thorns close in | |
   | The Briar Lord, met again | The same thorns: green, then iron, then bone. The finger swings from hero to hero, and a beckoning hand draws light off the hero it wants | |
   | Gloamhound | The lights go out; each shade put down gives some back. In smoke, eyes open between the letters and one pair is red. At the last, all goes dark but one hero lit from behind | |
-  | Rustfang | Browned, and cut into plates knocked out of true | The plates jump |
-  | Choirmother | A warm dream, seen double | |
-  | Pyrewarden | Heat haze and embers, more for every blow he is fed | |
+  | Rustfang | Browned, and cut into plates knocked out of true. In pieces, the plates lie on the floor and an arm comes down for them | The plates jump |
+  | Choirmother | A warm dream, seen double. With a hero singing for her, a stave runs from her to them; at the last it all goes pale, and a light stands on each Chorister still singing | |
+  | Pyrewarden | Heat haze and embers, more for every blow he is fed. Then the fire is on a hero and flies to the next; at the last a line of blue runs to him and one of orange to the hero who burns as he does | |
   | Sepulcher | Moonlight and rising mist. Lit green, the words lie down flat and sit up again; dug up, they stand in earth with something going about under them | |
   | Hollow Bishop | Everything goes grey; answered, the colour comes back out from him. Later the words go down on their knees by candlelight, and are drawn down into his bowl | |
   | Ironmaw | Teeth close in from above and below. Later the words are needles, half drawn to each of two heroes, and then a mane of hot ones that it throws | They snap shut |
   | Weeping Colossus | The edges of the picture fold in. In the rain the words are strung on a chain between two heroes; split with light, stone wings close round one | |
   | Miredrowned | Water climbs the screen. Later arms come up out of a pool under the words and pull them down, a length for each hero held | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
-  | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus; held, it stands sharp and hot | A blast of heat |
+  | Ashenleviathan's breath | The picture is dragged to its mouth, out of focus, and only the worm stays sharp; held, all of it is sharp and hot. Under the floor, cracks open at one hero's feet and then another's | A blast of heat |
   | Termina's signals | Night, and a head lamp getting nearer | It comes through |
   | Termina's Cogwright | Brass wheels bite in from two corners, slower as she is hurt | They spin up |
   | Nestiph's pods | Green, and breathing | It bursts |

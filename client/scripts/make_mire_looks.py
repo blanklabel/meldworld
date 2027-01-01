@@ -3,7 +3,7 @@
 
     python3 client/scripts/make_mire_looks.py
 
-Writes `bosses/miredrowned_risen`, the water and the hand round a leg with it, as `make_bishop_looks.py` does for the Bishop, and
+Writes `bosses/miredrowned_teeming`, the water and the hand round a leg with it, as `make_bishop_looks.py` does for the Bishop, and
 `fx/words/drowned.png` as `make_penitent.py` does his Penitents.
 """
 import colorsys
@@ -156,7 +156,7 @@ def water():
             v += 0.5 * math.sin(3 * a + 2.0 * math.sin(4 * b)) * math.sin(2 * b + 0.4)
             k = 4 if v > 1.14 else 3 if v > 0.86 else 2 if v > 0.30 else 1 if v > -0.55 else 0
             out += bytes((*BOG[k], (224, 226, 230, 238, 246)[k]))
-    write_png(ART / "miredrowned_risen/water.png", n, n, bytes(out))
+    write_png(ART / "miredrowned_teeming/water.png", n, n, bytes(out))
 
 
 GRIP = 24
@@ -181,7 +181,7 @@ def main():
     it = ART / "miredrowned"
     stand = Bog(it / "rotations/south.png")
     clips = {clip: [Bog(it / f"animations/{clip}/south/frame_{f:03}.png") for f in range(FRAMES)] for clip in CLIPS}
-    at = ART / "miredrowned_risen"
+    at = ART / "miredrowned_teeming"
     now = stand.risen()
     # The water takes it from the feet up.
     order = {(x, y): (stand.foot - y) / (stand.foot - stand.top) * 0.9 + 0.1 * noise(x // 2, y // 3, 4) for x, y in set(stand.on) | set(now)}
