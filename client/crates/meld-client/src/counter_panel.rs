@@ -337,11 +337,10 @@ pub(crate) fn slip(hand: &mut ChildSpawnerCommands, lines: &[String]) {
     });
 }
 
-/// What an item really does, and what that comes to for each hero.
+/// What an item really does.
 pub(crate) fn does(col: &mut ChildSpawnerCommands, kind: &str, roster: &crate::PartyRoster) {
-    for (i, line) in roster.supply_lines(kind).into_iter().enumerate() {
-        let (size, ink) = if i == 0 { (16.0, glass::GOOD) } else { (14.0, glass::TEXT) };
-        col.spawn((glass::text(line, size, ink), TextLayout::justify(Justify::Center)));
+    if let Some(s) = roster.supply(kind) {
+        col.spawn((glass::text(s.effect.clone(), 16.0, glass::GOOD), TextLayout::justify(Justify::Center)));
     }
 }
 
