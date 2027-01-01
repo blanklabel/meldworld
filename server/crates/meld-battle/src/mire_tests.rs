@@ -136,7 +136,7 @@ fn whoever_guards_is_let_go_and_that_answers_and_drains_the_mire() {
 }
 
 #[test]
-fn the_water_takes_its_poison_with_it_as_it_falls_but_only_for_an_answer() {
+fn a_wave_takes_its_poison_back_with_it_answered_or_not() {
     for answers in [true, false] {
         let mut battle = grabbed(4);
         let sick = at(&battle, "h0");
@@ -146,7 +146,7 @@ fn the_water_takes_its_poison_with_it_as_it_falls_but_only_for_an_answer() {
             guards(&mut battle, &hero);
         }
         wait(&mut battle, |b| b.open_trial().is_none());
-        assert_eq!((battle.has(sick, "poison"), battle.has(sick, "marked")), (!answers, true));
+        assert_eq!((battle.has(sick, "poison"), battle.has(sick, "marked")), (false, true), "{answers}");
     }
 }
 

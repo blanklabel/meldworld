@@ -1175,6 +1175,7 @@ impl Battle {
             effects.extend(fallen);
             effects.extend(self.pay_for(boss, &o));
             effects.extend(self.pull_metal(boss));
+            effects.extend(self.poison_washes_out());
             if let Some(t) = self.trial.as_mut() {
                 t.grudge = (t.grudge + u32::from(!row.watch.forgives())).min(t.tune.grudge_max);
                 t.next_at = self.tick_count + t.tune.again_ticks;

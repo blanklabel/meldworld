@@ -44,11 +44,15 @@ impl Battle {
         }
     }
 
-    /// It takes its poison with it.
     pub(super) fn water_drains(&mut self) -> Vec<ResolvedEffect> {
         let Some(t) = self.trial.as_mut() else { return Vec::new() };
         t.stages.water = Water { rises_at: self.tick_count + t.stages.tune.water_rise_ticks, ..Default::default() };
-        if !trials::floods(&self.fighters[t.boss].boss_kind) {
+        self.poison_washes_out()
+    }
+
+    /// Answered or not, a wave that has come down takes the boss's poison back with it. Nothing else ends it.
+    pub(super) fn poison_washes_out(&mut self) -> Vec<ResolvedEffect> {
+        if !self.trial.as_ref().is_some_and(|t| trials::floods(&self.fighters[t.boss].boss_kind)) {
             return Vec::new();
         }
         let heroes: Vec<usize> = (0..self.fighters.len()).filter(|i| self.fighters[*i].kind == CombatantKind::Player).collect();
