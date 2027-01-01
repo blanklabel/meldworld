@@ -1937,8 +1937,9 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
     let levels = |c: &Combatant| of_three(c) && !low;
     let ghost = |c: &Combatant| c.statuses.iter().any(|s| s.starts_with(trials::GHOST_TOKEN));
     let up: Vec<&Combatant> = mine.iter().filter(|c| c.hp > 0).collect();
+    let given_up = |c: &Combatant| heard == Heard::Asked(Answer::LeaveThem) && c.statuses.iter().any(|s| s == trials::MARK_TOKEN);
     let (Some(worst), Some(weakest)) = (
-        up.iter().min_by(|a, b| share(a).total_cmp(&share(b))),
+        up.iter().min_by(|a, b| (given_up(a), share(a)).partial_cmp(&(given_up(b), share(b))).unwrap()),
         foes.iter().filter(|c| c.hp > 0 && !ghost(c)).min_by_key(|c| (fading(c), h.sooner(c), if levels(c) { -c.hp } else { c.hp })),
     ) else {
         return guard;
@@ -1973,7 +1974,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         })
         .flatten();
     let answer = match heard {
-        Heard::Nothing | Heard::Ignored | Heard::Asked(Answer::Free) => None,
+        Heard::Nothing | Heard::Ignored | Heard::Asked(Answer::Free | Answer::LeaveThem) => None,
         Heard::Asked(Answer::Defend) => Some(guard.clone()),
         Heard::Asked(Answer::HoldFire) => {
             Some(raise().or_else(|| mend(0.9)).or_else(|| salve(0.5)).unwrap_or(guard.clone()))
@@ -1987,7 +1988,7 @@ fn choose(h: &Hero, mine: &[Combatant], foes: &[Combatant], boss: bool, secs: u6
         Heard::Asked(Answer::Strike) if h.has(trials::GUARD_TOKEN) => Some(h.strike(&the_boss.combatant_id)),
         Heard::Asked(a) => Some(raise().or_else(|| mend(0.35)).or_else(|| salve(0.25)).unwrap_or_else(|| match a {
             Answer::StrikeTheBare => h.blow(wearing(foes, trials::BARE_TOKEN)),
-            Answer::StrikeTheBody => match foes.iter().filter(body).max_by_key(|f| f.monster_kind.as_deref() == Some(trials::COGWRIGHT)) {
+            Answer::StrikeTheBody => match foes.iter().filter(body).max_by_key(|f| trials::leads(f.monster_kind.as_deref())) {
                 Some(b) if h.class == "psyker" => h.blow(Some(b.combatant_id.clone())),
                 Some(b) => h.kit_of(&b.combatant_id, &[Target::Enemy]),
                 None => h.kit(&the_boss.combatant_id),

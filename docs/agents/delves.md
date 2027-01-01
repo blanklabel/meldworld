@@ -91,6 +91,12 @@ They are bodies like any other in the fight (`meld_battle::parts`) and `bolted.r
 `MELD_WORDS=termina[2|3|4]` shows her moves. To watch the real fight under autoplay use
 `MELD_DELVE_FLOOR=d11:79,18`: with `d11:boss` autoplay walks away from her.
 
+Nestiph (`DG-221`) is drawn by `make_nestiph_looks.py`, with what sprouts beside her under `bosses/nestiph/`
+(`meld_battle::sprouts`, `sprouting.rs`). `MELD_WORDS=nestiph[2|3|4|5]` shows her moves.
+
+**A boss with an `idle` loop needs one for every look.** The loop outranks its still, so without it a boss
+changes only while it strikes. `every_look_has_its_art` asks for them.
+
 ## The Rabbit Run
 
 **THE RABBIT RUN IS ONE FLOOR THAT TURNS INTO ANOTHER** (`DG-200`, `meld_dungeon_run::rabbit`). A rabbit

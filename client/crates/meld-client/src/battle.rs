@@ -600,7 +600,7 @@ pub(crate) fn spawn_enemy_actor(
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
     let h = boss_key.filter(|_| boss_frames.is_some()).map_or(h, |k| h * 1.5 * stature::size_of(k));
     let summoned = crate::boss_words::summoned_look(wa, &c.name, &c.id);
-    let made = (c.name == crate::boss_words::COGWRIGHT).then_some("cogwright");
+    let made = [(crate::boss_words::COGWRIGHT, "cogwright"), (crate::boss_words::VATMOTHER, "vatmother")].into_iter().find(|m| c.name == m.0).map(|m| m.1);
     let span = boss_key.or(made).map_or_else(ArtSpan::default, stature::span_of);
     let h = h * summoned.as_ref().map_or(1.0, |s| s.2);
     // An ordinary creature with an installed sprite set is animated here too, and a
@@ -1408,6 +1408,7 @@ pub(crate) fn drive_battle_facing(
             Some(c) if growing_back(&battle, c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
             Some(c) if c.statuses.iter().any(|s| s == meld_proto::trials::OPEN_TOKEN) => Stance::Slump,
+            Some(c) if meld_proto::trials::open_on(&c.statuses) == Some(meld_proto::trials::Watch::Undying) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
         };

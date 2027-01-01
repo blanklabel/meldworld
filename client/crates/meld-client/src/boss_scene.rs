@@ -454,6 +454,37 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.42, 0.26, 0.10) * lost,
             ..plain
         },
+        Kind::Vat => Look {
+            tint: Vec3::new(1.06, 1.04, 0.72),
+            saturation: mix(0.55, 0.35, near),
+            dark: 0.80,
+            light: 0.84,
+            radius: 0.46,
+            flare: Vec3::new(0.12, 0.22, 0.04) * lost,
+            ..plain
+        },
+        Kind::Seed => Look {
+            tint: Vec3::new(1.06, 0.92, 0.98),
+            saturation: mix(0.55, 0.85, lost),
+            dark: 0.74,
+            light: 0.84,
+            spot: hero,
+            radius: 0.40,
+            spared: 0.8,
+            flare: Vec3::new(0.30, 0.08, 0.18) * lost,
+            ..plain
+        },
+        Kind::Undying => Look {
+            tint: Vec3::new(0.96, 0.94, 1.06),
+            saturation: mix(0.25, 1.0, near.max(lost)),
+            dark: mix(0.66, 0.80, near),
+            light: 0.86,
+            spot: boss.lerp(middle, 0.5),
+            radius: 0.55,
+            spared: 0.8,
+            flare: Vec3::new(0.30, 0.10, 0.20) * lost,
+            ..plain
+        },
         Kind::Cog => Look {
             tint: Vec3::new(1.14, 0.94, 0.66),
             saturation: mix(0.60, 0.40, won),
