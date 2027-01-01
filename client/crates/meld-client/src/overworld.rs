@@ -3461,31 +3461,8 @@ pub(crate) fn update_mob_nameplates(
                         r.spawn(glass::text(ent.sensed.group.to_string(), 18.0, glass::TEXT));
                     });
                 }
-                for row in [weak_read(&ent.sensed), strong_read(&ent.sensed)] {
-                    if row.is_empty() {
-                        continue;
-                    }
-                    c.spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(3.0),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        BackgroundColor(glass::SCRIM),
-                    ))
-                    .with_children(|r| {
-                        for spot in row {
-                            r.spawn((spot.read, Node { flex_shrink: 0.0, ..default() })).with_children(|i| {
-                                crate::icons::spawn_icon(i, wa.as_deref(), &spot.icon, 24.0);
-                                if let Some(mark) = spot.mark {
-                                    i.spawn(Node { position_type: PositionType::Absolute, ..default() })
-                                        .with_children(|m| crate::icons::spawn_icon(m, wa.as_deref(), mark, 24.0));
-                                }
-                            });
-                        }
-                    });
+                for row in spot_reads(&ent.sensed) {
+                    spawn_spots(c, wa.as_deref(), row);
                 }
                 // A clash's whole tension is who is losing it, and a WOUND is the reason
                 // to hurry — so neither bar is perk-gated. The clash resolves in seconds
@@ -3683,7 +3660,7 @@ pub(crate) fn read_a_plate(
 }
 
 /// One picture in a row of what a boss is weak to or strong against.
-struct Spot {
+pub(crate) struct Spot {
     icon: String,
     /// Laid over it, for what heals the boss or does nothing to it.
     mark: Option<&'static str>,
@@ -3709,7 +3686,36 @@ fn in_words(kinds: &[DamageType]) -> String {
     listed(kinds.iter().map(|k| hits(*k)).collect())
 }
 
-fn spot_rows(s: &net::Sensed) -> f32 {
+/// The rows there are for a boss: what it is weak to, then what it is strong against.
+pub(crate) fn spot_reads(s: &net::Sensed) -> impl Iterator<Item = Vec<Spot>> {
+    [weak_read(s), strong_read(s)].into_iter().filter(|row| !row.is_empty())
+}
+
+pub(crate) fn spawn_spots(c: &mut ChildSpawnerCommands, wa: Option<&WorldAssets>, row: Vec<Spot>) {
+    c.spawn((
+        Node {
+            padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(3.0),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(glass::SCRIM),
+    ))
+    .with_children(|r| {
+        for spot in row {
+            r.spawn((spot.read, Node { flex_shrink: 0.0, ..default() })).with_children(|i| {
+                crate::icons::spawn_icon(i, wa, &spot.icon, 24.0);
+                if let Some(mark) = spot.mark {
+                    i.spawn(Node { position_type: PositionType::Absolute, ..default() })
+                        .with_children(|m| crate::icons::spawn_icon(m, wa, mark, 24.0));
+                }
+            });
+        }
+    });
+}
+
+pub(crate) fn spot_rows(s: &net::Sensed) -> f32 {
     let strong = !(s.heals.is_empty() && s.immune.is_empty() && s.resist.is_empty());
     f32::from(u8::from(!s.weak.is_empty()) + u8::from(strong))
 }
