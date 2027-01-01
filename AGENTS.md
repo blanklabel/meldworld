@@ -219,15 +219,16 @@ beside it as files. `client/scripts/build_android.sh` makes the APK from the `me
 which lists its own dependencies, so a new one in `meld-client` goes there too.
 `client/scripts/build_ios.sh sim|device` makes an app for the simulator or an unsigned `.ipa`, which a
 phone refuses until it is signed. A crate with no phone support belongs in `meld-client`'s
-`cfg(not(any(target_os = "android", target_os = "ios")))` list. With the login boxes empty, Play
-starts as a guest on the phone's own server; any other server wants a name. A phone's keyboard comes up only for a box marked
+`cfg(not(any(target_os = "android", target_os = "ios")))` list. With no name or password, Play
+starts as a guest on the phone's own server, unless somebody typed in another one. A phone's keyboard comes up only for a box marked
 `TypingBox` ([`phone_keys.rs`](client/crates/meld-client/src/phone_keys.rs), `SC-31`), which also keeps the box
 above the keyboard and turns what is written into keys, so a new box needs the marker and no more.
 
 **Which server the game plays on** is decided in [`server.rs`](client/crates/meld-client/src/server.rs)
-(`SC-20`): `MELD_SERVER`, else the Server box as it was last left, else the `MELD_DEFAULT_SERVER` it was
-built with, else this computer. A build with its own server starts it unless `MELD_SERVER` names another
-one on this computer. Autoplay and capture runs never read or keep the box. Addresses are read by
+(`SC-20`): `MELD_SERVER`, else the Server box as somebody last changed it, else the `MELD_DEFAULT_SERVER`
+it was built with, else our own `play.meldworld.net` in a build with its own server (`SC-33`), else this computer.
+Such a build starts its own server unless `MELD_SERVER` names another one on this computer, and plays
+there as a guest when no name is typed. Autoplay and capture runs never read or keep the box, and never go to our server. Addresses are read by
 `meld_proto::address`, for the game and for agents alike. Only certificates from public authorities are
 trusted, so a home-made one is refused.
 

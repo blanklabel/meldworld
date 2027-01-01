@@ -12,7 +12,9 @@ files are in [`host/`](../host/).
 
 ## Before you start
 
-- A **domain name**. The server's address goes into released games, so it should be a name you own.
+- The **domain name**, `meldworld.net`, is bought and is at GoDaddy. The game connects to
+  `play.meldworld.net`, which leaves `meldworld.net` itself free for a web page. The name is built into
+  every download, so keep paying for the domain.
 - A **personal** Google Cloud account with billing on, and a project for the game. Set a budget with
   emails at $10 and $20 under Billing → Budgets. It warns you; it does not stop anything.
 - On this Mac: Docker running, and `gcloud` signed in to that account. Check with `gcloud config list`
@@ -60,8 +62,8 @@ gcloud compute disks add-resource-policies meldworld --zone=us-east1-b --resourc
 
 ## 2. Point the name at it
 
-This prints the address. At your domain's registrar, add an **A record** for the name players will type,
-such as `play.yourname.com`, with that address. Do it before step 4: the certificate needs it.
+This prints the address. At GoDaddy, in the DNS settings of `meldworld.net`, add a record of type **A**
+with the name `play` and that address. Do it before step 4: the certificate needs it.
 
 ```bash
 gcloud compute addresses describe meldworld --region=us-east1 --format='value(address)'
@@ -92,16 +94,14 @@ Then, on the VM:
 tar xzf meldworld-server-amd64.tar.gz && sudo meldworld-server/install.sh
 ```
 
-The first run installs Docker, turns on automatic security updates, and stops to ask for two settings in
-`/opt/meldworld/meld.env`:
+The first run installs Docker, turns on automatic security updates, and stops to ask who may connect:
+`MELD_ALLOWED` in `/opt/meldworld/meld.env`. Put your own address there, and your friends', with spaces
+between. Each person finds theirs at a site such as `ifconfig.me`. A phone on mobile data changes address
+often, so use Wi-Fi until the server is open.
 
-- `MELD_SITE`: the name from step 2.
-- `MELD_ALLOWED`: who may connect. Put your own address there, and your friends', with spaces between.
-  Each person finds theirs at a site such as `ifconfig.me`. A phone on mobile data changes address often,
-  so use Wi-Fi until the server is open.
-
-Run the same `install.sh` line again and the server starts. `https://<your name>/v1/healthz` should
-answer from anywhere. In the game, type the name into the login screen's **Server** box.
+Run the same `install.sh` line again and the server starts. `https://play.meldworld.net/v1/healthz` should
+answer from anywhere. A downloaded game already has the name in its **Server** box, so a name and password
+are all anybody types.
 
 ## Updating
 
@@ -153,7 +153,7 @@ On the VM:
 | Memory | `free -m` and `sudo docker stats --no-stream` |
 | When the next backup is due | `systemctl list-timers meld-backup` |
 
-A free uptime checker can watch `https://<your name>/v1/healthz` and email you when it stops.
+A free uptime checker can watch `https://play.meldworld.net/v1/healthz` and email you when it stops.
 
 Tried on Don's Mac with the machine held to 1 GB and a quarter of a core: a dozen bots each in a delve
 used 257 MB in all. Google's core is slower and the bots were not in groups, so watch the real one.

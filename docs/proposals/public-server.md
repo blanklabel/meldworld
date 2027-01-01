@@ -118,9 +118,8 @@ not included above.
 In order. The first three are needed for any option but A.
 
 1. **The game can reach it** (SC-20, done). Every connection the game makes can be encrypted. The login
-   screen has a Server box, which a downloaded game remembers. A phone has no way to type in it yet, so its
-   server is set when it is built (`MELD_DEFAULT_SERVER`), and it plays there under a made-up name
-   each time. Phones need a way to type a name and password before their progress can be kept.
+   screen has a Server box, which a downloaded game remembers. It starts at
+   `play.meldworld.net` (SC-33), and phones can type in it (SC-31).
 2. **Pack the server** (SC-32, done): [`hosting.md`](../hosting.md). An update stops the old copy before
    the new one starts, and strangers are turned away until step 3 is built.
 3. **Close the open doors.** Today anybody who can reach the server can make accounts, and nothing
