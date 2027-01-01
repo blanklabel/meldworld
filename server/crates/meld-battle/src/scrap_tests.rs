@@ -99,6 +99,15 @@ fn beaten_into_its_last_stage_it_has_whatever_is_still_on_the_floor() {
 }
 
 #[test]
+fn beaten_through_the_stage_before_it_reached_at_all_it_has_every_plate() {
+    let mut battle = brought_to(it(4), 0.7, "2");
+    assert_eq!(battle.trial.as_ref().unwrap().stages.moves, 0);
+    hurt_to(&mut battle, 0.01);
+    wait(&mut battle, |b| stage(b).as_deref() == Some("3"));
+    assert_eq!(wears(&battle), b().boss_stages.plates_most);
+}
+
+#[test]
 fn each_plate_makes_it_slower_and_harder_and_what_it_casts_worse() {
     let mut battle = in_pieces(4);
     let boss = at(&battle, "boss");

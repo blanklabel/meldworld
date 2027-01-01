@@ -500,7 +500,8 @@ pub(crate) fn join_input(
 ) {
     let go = keys.just_pressed(KeyCode::Enter) || !play.is_empty();
     if !session.connecting && (autoplay.0 || (go && server.base().is_some() && plays_as_guest(&session, &server))) {
-        go_to(&mut server, &net, "");
+        let base = server.guest_base();
+        go_to(&mut server, &net, base, "");
         session.connecting = true;
         session.username = std::env::var("MELD_NAME")
             .unwrap_or_else(|_| format!("guest{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
@@ -562,7 +563,8 @@ pub(crate) fn join_input(
                 session.coop = false;
                 session.status = "logging in...".to_string();
                 let password = session.password.clone();
-                go_to(&mut server, &net, &user);
+                let base = server.base();
+                go_to(&mut server, &net, base, &user);
                 net.0.send(ClientCmd::Connect { username: user, password });
             }
         }
@@ -573,8 +575,8 @@ pub(crate) fn join_input(
     }
 }
 
-fn go_to(server: &mut Server, net: &NetRes, name: &str) {
-    if let Some(base) = server.base() {
+fn go_to(server: &mut Server, net: &NetRes, base: Option<String>, name: &str) {
+    if let Some(base) = base {
         net.0.use_server(base);
         server.remember(name);
     }
