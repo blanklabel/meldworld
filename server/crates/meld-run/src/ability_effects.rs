@@ -24,7 +24,7 @@ fn dmg(mult: f64) -> String {
     format!("{}× damage", trim(mult))
 }
 
-fn pct(f: f64) -> String {
+pub(crate) fn pct(f: f64) -> String {
     format!("{}%", (f * 100.0).round() as i64)
 }
 
@@ -34,7 +34,7 @@ fn secs(ticks: u64, balance: &Balance) -> String {
 }
 
 /// A float without a trailing `.0`, so `1.0×` reads as `1×`.
-fn trim(v: f64) -> String {
+pub(crate) fn trim(v: f64) -> String {
     let s = format!("{v:.2}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }

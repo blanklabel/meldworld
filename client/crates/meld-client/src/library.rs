@@ -209,7 +209,7 @@ fn supplies() -> Vec<CounterRow> {
     let mut rows: Vec<CounterRow> = Vec::new();
     for (name, tag, wanted) in SHELVES {
         let shelf = CONSUMABLES.iter().filter(|c| wanted.contains(&c.effect)).map(|c| {
-            page_row(c.name, item(c.key), vec![c.description.to_string(), what_it_does(c)]).tile().tagged(tag)
+            CounterRow::new("", c.name).item(c.key).saying(vec![c.description.to_string()]).tile().tagged(tag)
         });
         rows.extend(under(name, shelf.collect()));
     }
@@ -218,25 +218,6 @@ fn supplies() -> Vec<CounterRow> {
     let trophy = page_row("Eye of an Elite", item("elite_eye"), vec!["Every elite you beat leaves one, named after it. The red trader, who is on some shop floors of a delve, lets you pull a red piece out of the Meld for one of any kind. Pull as often as you have eyes: the longer you go without an epic, the likelier one is. What you bring home can be carried down again from the Vault-Deep.".into()]);
     rows.extend(under("Trophies", vec![trophy.tile().tagged("trade")]));
     rows
-}
-
-fn what_it_does(c: &meld_proto::consumables::ConsumableDef) -> String {
-    use meld_proto::consumables::ConsumableEffect as E;
-    let does = match c.effect {
-        E::Heal => "Gives back a share of the drinker's health at once.",
-        E::FullHeal => "Gives back all of the drinker's health.",
-        E::Regen => "Gives back health a little at a time.",
-        E::Revive => "Puts a fallen hero back on their feet.",
-        E::Cleanse => "Ends dread, confusion and frenzy.",
-        E::Panacea => "Ends every harmful condition.",
-        E::Barrier => "Puts up a Barrier that takes blows before you do.",
-        E::Evasion => "Makes you harder to hit for a while.",
-        E::Adrenaline => "Fills up a Hunter's adrenaline. It does nothing for anyone else.",
-        E::ThrownAll => "Hits every enemy at once.",
-        E::Experience => "Gives experience to whoever drinks it.",
-    };
-    let who = c.only_class.map(|class| format!(" Only a {class:?} can use it.")).unwrap_or_default();
-    format!("{does}{who}")
 }
 
 fn materials() -> Vec<CounterRow> {
@@ -349,6 +330,7 @@ mod tests {
         let (supplies, materials) = (page(2), page(3));
         for c in meld_proto::consumables::CONSUMABLES {
             assert_eq!(supplies.rows.iter().filter(|r| r.art == item(c.key)).count(), 1, "{}", c.name);
+            assert!(supplies.rows.iter().any(|r| r.supply == Some(c.key)), "{} does not say what it does", c.name);
         }
         for m in meld_proto::materials::MATERIALS {
             assert_eq!(materials.rows.iter().filter(|r| r.art == item(m.key)).count(), 1, "{}", m.name);

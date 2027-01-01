@@ -86,11 +86,11 @@ pub struct ConsumableDef {
 pub const CONSUMABLES: &[ConsumableDef] = &[
     ConsumableDef {
         key: "waking_salt",
-        name: "Waking Salt",
+        name: "Soul Urn",
         effect: ConsumableEffect::Revive,
         tier: 1,
         potency: 0,
-        description: "Held under the nose of the fallen. Not pleasant. Effective.",
+        description: "It keeps a place for whoever falls. Open it, and they come back to it.",
         only_class: None,
         damage_type: None,
     },
@@ -414,7 +414,7 @@ pub const RECIPES: &[RecipeDef] = &[
     },
     RecipeDef {
         key: "waking_salt",
-        name: "Waking Salt",
+        name: "Soul Urn",
         inputs: &[("rime_ore", 1), ("bog_myrrh", 2)],
         output: "waking_salt",
         output_qty: 1,

@@ -912,6 +912,8 @@ pub enum ServerMsg {
     OnboardingStatus { town_seen: bool, run_seen: bool, lessons: Vec<String> },
     Worn(meld_proto::styles::Wearing),
     Tactics(meld_proto::tactics::PartyTactics),
+    /// What every item does, in numbers.
+    Supplies(Vec<meld_proto::realtime::supplies::Supply>),
     /// CL-1: what the account owns, plus anything just earned to announce.
     Unlocked {
         newly: Vec<UnlockLine>,
@@ -3836,6 +3838,11 @@ impl Inner {
             "tactics.kept" => {
                 if let Ok(t) = serde_json::from_value(raw.payload["tactics"].clone()) {
                     self.out.push_back(ServerMsg::Tactics(t));
+                }
+            }
+            "supplies.known" => {
+                if let Ok(s) = serde_json::from_value(raw.payload["supplies"].clone()) {
+                    self.out.push_back(ServerMsg::Supplies(s));
                 }
             }
             "onboarding.status" => {

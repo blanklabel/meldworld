@@ -233,6 +233,7 @@ Shared object shapes referenced by the detail files.
 | S2C | `look.worn` | What the caller's account has on, after connecting and after each `look.wear` | [meta-progression.md](../behaviors/meta-progression.md) (Looks) |
 | C2S | `tactics.set` | Keep the caller's `tactics`, one per hero slot: null to follow orders, or a stance (`meld_proto::tactics`). Not answered | [tactics.md](../proposals/tactics.md) |
 | S2C | `tactics.kept` | The caller's saved `tactics`, once after connecting | [tactics.md](../proposals/tactics.md) |
+| S2C | `supplies.known` | What every item does, once after connecting: `supplies`, each a `key` (a `CONSUMABLES` key), its `effect` in words with the numbers from balance, and `hp_share`, the share of max HP it heals or revives with (absent when it gives none at once) | [economy.md](../behaviors/economy.md) (Items say what they do) |
 | C2S | `lobby.create` | Create a lobby (caller becomes host); `dungeon_mode` forms it up for a delve (DG-12), `delve` names which (DG-21), `conditions` how many conditions it has on (DC-1) | — *undocumented* |
 | C2S | `lobby.join` | Join an existing lobby by code | — *undocumented* |
 | C2S | `lobby.ready` | Set the caller's ready flag; `party` replaces the heroes they joined with | [dungeons.md](../behaviors/dungeons.md) (Co-op groups) |
