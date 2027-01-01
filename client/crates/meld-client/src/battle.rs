@@ -2278,12 +2278,12 @@ pub(crate) fn targets_for(battle: &BattleData, hero: &str, side: Side) -> Vec<(S
 }
 
 pub(crate) fn taken_ally<'a>(battle: &'a BattleData, hero: &str) -> Option<&'a str> {
-    use meld_proto::trials::{open_on, Watch, MARK_TOKEN};
+    use meld_proto::trials::{open_on, MARK_TOKEN};
     let spored = |c: &&CombatantView| c.is_player && c.hp > 0 && c.id != hero && c.statuses.iter().any(|s| s == meld_proto::statuses::SPORED);
     if let Some(c) = battle.combatants.iter().find(spored) {
         return Some(c.id.as_str());
     }
-    battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && open_on(&c.statuses) == Some(Watch::Wake))?;
+    battle.combatants.iter().find(|c| !c.is_player && c.hp > 0 && open_on(&c.statuses).is_some_and(|w| w.takes_a_hero()))?;
     let wears = |c: &&CombatantView| c.is_player && c.hp > 0 && c.id != hero && c.statuses.iter().any(|s| s == MARK_TOKEN);
     battle.combatants.iter().find(wears).map(|c| c.id.as_str())
 }

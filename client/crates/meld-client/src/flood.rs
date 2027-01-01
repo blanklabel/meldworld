@@ -13,7 +13,7 @@ const WIDE: f32 = 80.0;
 /// World units across the picture, and texels.
 const TILE_WIDE: f32 = 4.0;
 const TEXELS: f32 = 128.0;
-const TILE: &str = "bosses/miredrowned_risen/water.png";
+const TILE: &str = "bosses/miredrowned_teeming/water.png";
 /// It stands in a film of it from the start.
 const FILM: f32 = 0.07;
 const STEP: f32 = 0.18;

@@ -113,12 +113,12 @@ impl Battle {
     pub(super) fn pour(&self, watch: Watch, able: &[usize]) -> Bowl {
         let Some(t) = self.trial.as_ref().filter(|_| watch == Watch::Collects) else { return Bowl::default() };
         let reaches: Vec<usize> = t.stages.flock.kneeling.iter().copied().chain(self.loudest(able)).collect();
-        Bowl { of: reaches.len(), reaches, from: self.tick_count, at: self.tick_count + self.reach_ticks(able.len()), drank: 0 }
+        Bowl { of: reaches.len(), reaches, from: self.tick_count, at: self.tick_count + self.bowl_ticks(able.len()), drank: 0 }
     }
 
-    fn reach_ticks(&self, able: usize) -> u64 {
+    fn bowl_ticks(&self, able: usize) -> u64 {
         let Some(tune) = self.trial.as_ref().map(|t| &t.stages.tune) else { return 0 };
-        if able < 2 { tune.lone_reach_ticks } else { tune.reach_ticks }
+        if able < 2 { tune.lone_bowl_ticks } else { tune.bowl_ticks }
     }
 
     fn collecting(&mut self) -> Option<&mut Open> {
@@ -139,7 +139,7 @@ impl Battle {
             return;
         }
         let refused = gone || (hero && self.trial.as_ref().is_some_and(|t| t.stance.contains(&next)));
-        let wait = self.reach_ticks(self.able().len());
+        let wait = self.bowl_ticks(self.able().len());
         if let Some(o) = self.collecting() {
             o.bowl.reaches.remove(0);
             o.bowl.drank += usize::from(!refused);

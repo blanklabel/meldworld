@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use meld_client::net::{CombatantView, HitEffect};
-use meld_proto::trials::{clock_on, is_line_of, row_on, BARE_TOKEN, CALLED_TOKEN, CAUGHT_STATUS, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOVED_STATUS, DRIVEN_STATUS, PARTED_STATUS, PULLED_TOKEN, ROSE_UP_STATUS, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN};
+use meld_proto::trials::{clock_on, is_line_of, open_on, ring_on, row_on, Watch, BARE_TOKEN, BURNED_STATUS, CALLED_TOKEN, CAUGHT_STATUS, GUARD_TOKEN, HOLD_TOKEN, HOME_STATUS, MARK_TOKEN, MOUTH, MOVED_STATUS, PARTED_STATUS, PICKED_UP_STATUS, PULLED_TOKEN, SUMMONED_TOKEN, TAUT_TOKEN, TIED_TOKEN, DRIVEN_STATUS, ROSE_UP_STATUS};
 
 use crate::boss_words::{BossWords, Phase, WordsInput};
 use crate::{status_num, BattleData, Order, QueuedKind};
@@ -17,7 +17,7 @@ pub(crate) enum Said {
     Missed,
     /// Ended with nobody owing anything.
     Over,
-    /// One of the bodies is home.
+    /// One of the bodies is home, or one of its plates.
     Home,
     /// Its finger has moved, or come back.
     Moved,
@@ -46,7 +46,7 @@ pub(crate) fn said_by(effects: &[HitEffect]) -> Option<Said> {
 }
 
 pub(crate) fn got_home(effects: &[HitEffect]) -> impl Iterator<Item = Said> + '_ {
-    effects.iter().filter(|e| e.status.as_deref() == Some(HOME_STATUS)).map(|_| Said::Home)
+    effects.iter().filter(|e| matches!(e.status.as_deref(), Some(HOME_STATUS | PICKED_UP_STATUS | BURNED_STATUS))).map(|_| Said::Home)
 }
 
 /// Such lines get no speech bubble too.
@@ -142,6 +142,7 @@ impl TrialFeed {
         now.marked = wearing(MARK_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.called = wearing(CALLED_TOKEN).find(|c| c.is_player).map(|c| c.id.clone());
         now.bare = wearing(BARE_TOKEN).next().map(|c| c.id.clone());
+        now.loud = wearing(BARE_TOKEN).map(|c| c.id.clone()).collect();
         now.guarded = wearing(GUARD_TOKEN).map(|c| c.id.clone()).collect();
         now.tied = wearing(TIED_TOKEN)
             .map(|c| {
@@ -151,6 +152,11 @@ impl TrialFeed {
             .collect();
         now.holding = c.statuses.iter().any(|s| s == HOLD_TOKEN);
         now.drunk = status_num(&c.statuses, meld_proto::trials::BOWL_TOKEN) as u32;
+        let climbs = open_on(&c.statuses) == Some(Watch::Inhale);
+        let ring = ring_on(&c.statuses);
+        if climbs {
+            (now.spills, now.holding) = (now.holding, ring >= MOUTH);
+        }
         for body in wearing(SUMMONED_TOKEN) {
             if !now.bodies.contains(&body.id) {
                 now.bodies.push(body.id.clone());
@@ -163,6 +169,9 @@ impl TrialFeed {
         now.goal = now.goal.max(asked.round() as u32);
         now.progress = if has("trial_left:") { 1.0 - to_go } else { (offences / OFFENCES_FULL).min(1.0) };
         now.left = clock_on(&c.statuses).unwrap_or(1.0);
+        if climbs && ring < MOUTH {
+            now.left = 1.0 - ring as f32 / MOUTH as f32;
+        }
         self.now = Some(now);
         fresh
     }
@@ -301,7 +310,7 @@ mod tests {
     /// A mid-fight joiner has only the statuses.
     #[test]
     fn a_latecomer_is_shown_which_trial_and_how_far_along() {
-        for (wears, row) in [("trial:bare", 0), ("trial:breath", 1)] {
+        for (wears, row) in [("trial:bare", 0), ("trial:under", 1)] {
             let mut feed = TrialFeed::default();
             let on = [wears, "trial_count:2", "trial_left:40", "trial_clock:4/18"];
             assert!(feed.read(&fight("ashenleviathan", &on), &[]));
@@ -378,14 +387,15 @@ mod tests {
 
     #[test]
     fn the_breath_turns_without_a_new_line() {
-        let mut battle = fight("ashenleviathan", &["trial:breath", "trial_count:2", "trial_left:50", "trial_clock:1/9"]);
+        let mut battle = fight("ashenleviathan", &["trial:inhale", "trial_left:100", "trial_ring:4", HOLD_TOKEN, "trial_clock:1/9"]);
         let mut feed = TrialFeed::default();
         assert!(feed.read(&battle, &[Said::Opened]));
-        assert!(!feed.now.as_ref().unwrap().holding);
-        wear(&mut battle, &["trial:breath", "trial_left:100", HOLD_TOKEN, "trial_clock:9/9"]);
+        let now = feed.now.clone().unwrap();
+        assert_eq!((now.spills, now.holding, now.left), (true, false, 0.6));
+        wear(&mut battle, &["trial:inhale", "trial_left:100", "trial_ring:10", "trial_clock:9/9"]);
         assert!(!feed.read(&battle, &[]), "the held breath opened as a new move");
         let now = feed.now.clone().unwrap();
-        assert_eq!((now.holding, now.left, now.progress), (true, 1.0, 0.0));
+        assert_eq!((now.spills, now.holding, now.left), (false, true, 1.0));
     }
 
     #[test]

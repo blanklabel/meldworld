@@ -9,8 +9,10 @@ use meld_proto::trials::{self, Bodies, Built};
 #[derive(Default)]
 pub(super) struct Kept {
     pub(super) bodies: Vec<usize>,
-    /// Turns of its own since it last called one.
-    turns: u32,
+    /// Turns of its own since it last called one, or picked one up.
+    pub(super) turns: u32,
+    /// Plates it has got back.
+    pub(super) plates: usize,
 }
 
 impl Battle {
@@ -27,6 +29,10 @@ impl Battle {
     pub(super) fn built(&self) -> usize {
         match self.builds() {
             Some(Built::Shades) => self.kept().len(),
+            Some(Built::Plates) => self.plates_worn(),
+            Some(Built::Voices) => self.voices(),
+            Some(Built::Cinders) => self.kept().len(),
+            Some(Built::Heat) => self.heat(),
             None => 0,
         }
     }
@@ -51,7 +57,7 @@ impl Battle {
             all.extend(new);
         }
         if let Some(t) = self.trial.as_mut() {
-            t.stages.kept = Kept { bodies: all.clone(), turns: 0 };
+            t.stages.kept = Kept { bodies: all.clone(), ..Kept::default() };
         }
         all
     }

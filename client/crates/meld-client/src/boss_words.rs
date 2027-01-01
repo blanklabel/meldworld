@@ -20,6 +20,10 @@ mod gloam;
 mod congregation;
 mod depths;
 mod magnet;
+mod scrap;
+mod choir;
+mod cinders;
+mod worm;
 mod little;
 mod major;
 mod sorrow;
@@ -56,6 +60,8 @@ pub(crate) struct WordsInput {
     pub(crate) bodies: Vec<String>,
     /// The body with its hide showing.
     pub(crate) bare: Option<String>,
+    /// Every body so marked: for the Choirmother, whoever is singing.
+    pub(crate) loud: Vec<String>,
     /// Both ends of a chain, each with whether it is taut and whether it has been pulled.
     pub(crate) tied: Vec<(String, bool, bool)>,
     /// Heroes standing in the guard the move reads.
@@ -67,6 +73,8 @@ pub(crate) struct WordsInput {
     pub(crate) rose: u32,
     /// How many it has drunk since it last cast anything.
     pub(crate) drunk: u32,
+    /// Its fire is at a broken ring, and coming out.
+    pub(crate) spills: bool,
     /// Blows needed (plates to draw). 0 = unknown.
     pub(crate) goal: u32,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
@@ -115,6 +123,12 @@ pub(crate) enum Kind {
     Spike,
     Eyes = 30,
     Prey = 31,
+    Reach = 32,
+    Duet = 33,
+    Verse = 34,
+    Passed = 35,
+    Both = 36,
+    Under = 37,
     Drowned = 40,
     Sunk = 41,
 }
@@ -254,6 +268,30 @@ pub(crate) const ROWS: &[Row] = &[
         missed: Cue::SongSwell,
     },
     Row {
+        boss: "choirmother",
+        row: 1,
+        kind: Kind::Duet,
+        hold: 1.0,
+        opens: Cue::Song,
+        turns: None,
+        bed: Some(Cue::Song),
+        hit: None,
+        answered: Cue::SongFalter,
+        missed: Cue::SongSwell,
+    },
+    Row {
+        boss: "choirmother",
+        row: 2,
+        kind: Kind::Verse,
+        hold: 1.0,
+        opens: Cue::Hush,
+        turns: None,
+        bed: Some(Cue::Song),
+        hit: Some(Cue::SongFalter),
+        answered: Cue::Hush,
+        missed: Cue::SongSwell,
+    },
+    Row {
         boss: "pyrewarden",
         row: 0,
         kind: Kind::Fire,
@@ -300,6 +338,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::Goblet),
         answered: Cue::HushLift,
         missed: Cue::Gorge,
+    },
+    Row {
+        boss: "pyrewarden",
+        row: 1,
+        kind: Kind::Passed,
+        hold: 0.9,
+        opens: Cue::FireWhoosh,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: None,
+        answered: Cue::FireOut,
+        missed: Cue::FireBurst,
+    },
+    Row {
+        boss: "pyrewarden",
+        row: 2,
+        kind: Kind::Both,
+        hold: 0.9,
+        opens: Cue::FireBurst,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: Some(Cue::FireFlare),
+        answered: Cue::FireOut,
+        missed: Cue::FireBurst,
     },
     Row {
         boss: "sepulcher",
@@ -422,6 +484,30 @@ pub(crate) const ROWS: &[Row] = &[
         missed: Cue::PlatesLock,
     },
     Row {
+        boss: "rustfang",
+        row: 1,
+        kind: Kind::Reach,
+        hold: 1.0,
+        opens: Cue::PlatesFall,
+        turns: Some(Cue::PlatesClang),
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesLock,
+    },
+    Row {
+        boss: "rustfang",
+        row: 2,
+        kind: Kind::Plate,
+        hold: 1.0,
+        opens: Cue::PlateHit,
+        turns: Some(Cue::PlatesClang),
+        bed: None,
+        hit: Some(Cue::PlateHit),
+        answered: Cue::PlatesFall,
+        missed: Cue::PlatesClang,
+    },
+    Row {
         boss: "ironmaw",
         row: 0,
         kind: Kind::Jaw,
@@ -508,6 +594,18 @@ pub(crate) const ROWS: &[Row] = &[
     Row {
         boss: "ashenleviathan",
         row: 1,
+        kind: Kind::Under,
+        hold: 0.8,
+        opens: Cue::StoneCrack,
+        turns: None,
+        bed: Some(Cue::FireBed),
+        hit: None,
+        answered: Cue::StoneSettle,
+        missed: Cue::StoneShatter,
+    },
+    Row {
+        boss: "ashenleviathan",
+        row: 2,
         kind: Kind::Breath,
         hold: 1.0,
         opens: Cue::BreathIn,
@@ -858,7 +956,11 @@ impl Show {
                 None => self.cut = Some(0.0),
                 Some(now) => {
                     if now.phase == Phase::Open && now.home > self.input.home {
-                        play(Cue::SlimeHome);
+                        play(match self.row.kind {
+                            Kind::Reach => Cue::PlatesLock,
+                            Kind::Passed => Cue::FireBurst,
+                            _ => Cue::SlimeHome,
+                        });
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding && self.row.kind == Kind::Wings {
                         // Nobody is marked once they are open.
                         self.was = self.input.marked.clone();
@@ -883,7 +985,7 @@ impl Show {
                         play(Cue::JawsSnap);
                         play(Cue::PlateHit);
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding {
-                        play(Cue::Hush);
+                        play(if self.row.kind == Kind::Reach { Cue::JawsStrain } else { Cue::Hush });
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
                         self.blow = 1.0;
                         self.row.hit.into_iter().for_each(&mut play);
@@ -909,7 +1011,12 @@ impl Show {
                     }
                     if now.phase == Phase::Open && now.marked != self.input.marked && now.marked.is_some() && self.points_on() {
                         (self.was, self.swung) = (self.input.marked.clone(), 0.0);
-                        play(if self.row.kind == Kind::Prey { Cue::JawsStrain } else { Cue::ThornCreak });
+                        play(match self.row.kind {
+                            Kind::Prey => Cue::JawsStrain,
+                            Kind::Passed => Cue::FireFlare,
+                            Kind::Under => Cue::StoneCrack,
+                            _ => Cue::ThornCreak,
+                        });
                     }
                     self.input = now.clone();
                 }
@@ -963,7 +1070,7 @@ impl Show {
     }
 
     fn points_on(&self) -> bool {
-        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Spikes)
+        matches!(self.row.trial().watch, Watch::Wavers | Watch::Volley | Watch::Prey | Watch::Spikes | Watch::Passed | Watch::Under)
     }
 
     fn say_again(&mut self, name: &str) {
@@ -1029,6 +1136,7 @@ struct Stage {
     tied: Vec<Spot>,
     bodies: Vec<Option<Spot>>,
     bare: Option<Spot>,
+    loud: Vec<Spot>,
     guarded: Vec<Spot>,
 }
 
@@ -1348,6 +1456,12 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Spike => magnet::spikes(&scene, page),
         Kind::Drowned => depths::drowned(&scene, page),
         Kind::Sunk => depths::sunk(&scene, page),
+        Kind::Reach => scrap::reach(&scene, page),
+        Kind::Duet => choir::duet(&scene, page),
+        Kind::Verse => choir::verse(&scene, page),
+        Kind::Passed => cinders::passed(&scene, page),
+        Kind::Both => cinders::both(&scene, page),
+        Kind::Under => worm::under(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2317,6 +2431,7 @@ fn breath(c: &Scene, page: &mut Page) {
     let full = drawn.max(held * mix(0.75, 1.15, near) * (1.0 - 0.35 * show.progress)) * (1.0 - fade) * (1.0 - smooth(good * 3.0));
     let hot = Vec3::new(2.8, 0.85, 0.18);
     page.prop(Part::Glow, mouth, Vec2::splat(mix(60.0, 250.0, full) * c.s * (0.94 + 0.10 * gulp)), 0.0, [0.0; 3], hot, c.alpha * full * 0.95);
+    worm::pours(c, page, c.alpha * c.act);
     if show.over.is_none() {
         for k in 0..if held > 0.5 { 0 } else { 16 } {
             let u = ((c.t * 1.1 + rand(k, 136)) / 1.0).fract();
@@ -2684,6 +2799,7 @@ pub(crate) fn drive_boss_words(
         tied: input.tied.iter().filter_map(|t| on_screen(&t.0).map(|t| t.0)).collect(),
         bodies: input.bodies.iter().map(|b| on_screen(b).map(|b| b.0)).collect(),
         bare: input.bare.as_deref().and_then(on_screen).map(|b| b.0),
+        loud: input.loud.iter().filter_map(|b| on_screen(b).map(|b| b.0)).collect(),
         guarded: input.guarded.iter().filter_map(|g| on_screen(g).map(|g| g.0)).collect(),
     };
     words.placed = Some((size, stage.boss.map(|b| b.at), stage.marked.map(|m| m.at)));
@@ -2716,6 +2832,8 @@ pub(crate) const HEADSTONE: &str = "Headstone";
 pub(crate) const SHADE: &str = "Shade";
 pub(crate) const PENITENT: &str = "Penitent";
 pub(crate) const DROWNED: &str = "Drowned";
+pub(crate) const CHORISTER: &str = "Chorister";
+pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
 pub(crate) const COGWRIGHT: &str = "Cogwright";
 pub(crate) const POD: &str = "Pod";
@@ -2740,6 +2858,8 @@ pub(crate) fn summoned_look(
         crate::allfather::SLIMELING => {
             Some((wa.creature_frames(crate::allfather::colour_of(id), crate::world_render::Rank::Alone, None)?, Color::srgb(0.86, 0.85, 0.88), 1.25))
         }
+        CINDER => Some((crate::cinders::frames(&wa.server), Color::WHITE, crate::cinders::SIZE)),
+        CHORISTER => Some((crate::choir::frames(&wa.server), Color::WHITE, crate::choir::SIZE)),
         SHADE => Some((crate::gloam::shade_frames(&wa.server), Color::WHITE, crate::gloam::SHADE_SIZE)),
         _ => None,
     }
@@ -2841,6 +2961,7 @@ mod tests {
             tied: vec![at(0.42, 0.7, 0.07), at(0.62, 0.7, 0.07)],
             bodies: vec![Some(at(0.2, 0.25, 0.07)), Some(at(0.6, 0.25, 0.07))],
             bare: Some(at(0.6, 0.25, 0.07)),
+            loud: vec![at(0.2, 0.25, 0.07), at(0.6, 0.25, 0.07)],
             guarded: vec![at(0.62, 0.7, 0.07), at(0.4, 0.7, 0.07)],
         }
     }
@@ -3146,7 +3267,7 @@ mod tests {
 
     #[test]
     fn a_held_breath_is_not_a_drawn_one() {
-        let row = row_of("ashenleviathan", 1).unwrap();
+        let row = row_of("ashenleviathan", 2).unwrap();
         let (draw, hold) = (WordsInput { left: 0.2, ..input(row) }, WordsInput { left: 1.0, holding: true, ..input(row) });
         let mut show = Show::new(row, &draw, "you", 0);
         assert!(after(&mut show, 4.0, &draw).contains(&Cue::BreathIn));

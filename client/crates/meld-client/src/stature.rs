@@ -20,7 +20,7 @@ impl Default for ArtSpan {
 }
 
 const SPANS: &[(&str, f32, f32, f32)] = &[
-    ("ashenleviathan", 0.194, 0.206, 0.161),
+    ("ashenleviathan", 0.161, 0.206, 0.128),
     ("cogwright", 0.027, 0.027, 0.027),
     ("gloamhound", 0.244, 0.156, 0.111),
     ("hindmost", 0.004, 0.254, 0.219),
