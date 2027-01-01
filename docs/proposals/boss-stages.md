@@ -325,6 +325,9 @@ has met all of them but one.
 | **6. The still point** | *"Again."* The hours round him light. Everything the party does while they are lit, he does back to them in the next round, in the same order. Strike while they are lit and be in a guard when it comes round. |
 | **7. He has not fallen** | *"No."* The first time he falls, he has not. He stands where he stood when the sixth began, and nothing the party has spent comes back. The first move holds again too, so nobody may repeat themselves. The second time is the last. |
 
+Built in DG-223. What he has seen of the party is still what he saw on his floor. A guard meets only one of
+the blows he has already struck. In the seventh stage he asks the first move and the sixth in turn.
+
 ### The All-Father
 
 No change. He already changes shape, learns from what gets home and has two moves. He is where

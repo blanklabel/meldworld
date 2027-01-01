@@ -98,6 +98,10 @@ Slake (`DG-222`) is drawn by `make_slake_looks.py`, with his dishes and the bill
 (`meld_battle::table`, `dining.rs`). `MELD_WORDS=slake[2|3|4|5]` shows his moves. Velvetmaw is a boss of
 her own as well, so a body of that name is not always his.
 
+Ometus (`DG-223`) is drawn by `make_ometus_looks.py` (`meld_battle::hours`, `boss_words/hours.rs`), and
+`brought_back.rs` stands the shades behind him. `MELD_WORDS=ometus[2|3|4|5|6|7]` shows his moves, 7 being his
+first asked again. The clock over a hero and the gray image beside one are his floor's own (`echo_fx.rs`).
+
 **A move nobody is left to answer is not answered.** Bodies and bills are cleared when a hero goes down, so a
 rule that asks only whether anything is left lets auto-battle win by losing. Ask for one real answer too.
 
