@@ -17,7 +17,7 @@ from make_pyrewarden_looks import Warden, hue
 from make_railway import Scene, ball, capsule, cone, oval, render
 from make_slimeling import WAYS
 
-CLIPS = ["attack", "cast"]
+CLIPS = ["attack", "cast", "idle"]
 MOSS = [(12, 20, 10), (26, 44, 16), (44, 72, 22), (68, 104, 30), (100, 142, 44), (146, 186, 70), (198, 226, 116)]
 ROT = [(20, 12, 14), (46, 28, 26), (78, 50, 38), (114, 78, 52), (152, 112, 72), (192, 156, 106), (232, 206, 156)]
 GILL = [(40, 18, 22), (96, 38, 36), (154, 62, 44), (206, 102, 58), (240, 158, 92)]

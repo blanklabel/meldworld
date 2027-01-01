@@ -384,8 +384,8 @@ attack_percent = 75
 [boss.B2]
 sprite = "nestiph"
 on_enter_spawn = true
-hp_percent = 52
-attack_percent = 108
+hp_percent = 42
+attack_percent = 50
 
 [boss.B3]
 sprite = "slake"

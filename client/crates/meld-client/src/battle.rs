@@ -1401,6 +1401,7 @@ pub(crate) fn drive_battle_facing(
             Some(c) if growing_back(&battle, c) => Stance::Stand,
             Some(c) if c.hp <= 0 || is_fading(c) => Stance::Slump,
             Some(c) if c.statuses.iter().any(|s| s == meld_proto::trials::OPEN_TOKEN) => Stance::Slump,
+            Some(c) if meld_proto::trials::open_on(&c.statuses) == Some(meld_proto::trials::Watch::Undying) => Stance::Slump,
             _ if hitfx.last_hurt(&ba.id) < feel.recoil_ttl => Stance::Flinch,
             _ => Stance::Stand,
         };

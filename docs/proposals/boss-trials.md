@@ -149,7 +149,8 @@ Missed, a hero in one still pays only 6%.
 guard from anybody else sets the line back to the first lamp.
 
 **Nestiph's pods** come up again eleven seconds after they are cut, so three cut one at a time are
-never all down. A party smaller than three gets longer.
+never all down. A party smaller than three gets longer. Her Vatmother, her seed and her death
+(`DG-221`) are in [dungeons.md](../behaviors/dungeons.md).
 
 **Slake** wants exactly one blow a hero, and never fewer than two. Then he has to be left alone for
 seven seconds, and everyone who takes a turn while the table is laid must have guarded in one of
@@ -255,6 +256,9 @@ No new messages. Tokens ride `statuses`:
   | Termina's Cogwright | Brass wheels bite in from two corners, slower as she is hurt | They spin up |
   | Nestiph's pods | Green, and breathing | It bursts |
   | Nestiph's spores | Out of focus, with spores falling | |
+  | Nestiph's Vatmother | Yellow-green and sour | A green flash |
+  | Nestiph's seed | Grey, with light only on the hero who has it | It flowers over everybody |
+  | Nestiph, down | Almost no color, and more of it as each body is about to open | All the color comes back with her |
   | Slake's table | Drapes down both sides, drawn in as he waits | |
   | Slake's chair | Dark but for the one it is for | |
   | The All-Father's slimes | Dim and green while they are out; violet and closing in when he calls them all | They close over it |

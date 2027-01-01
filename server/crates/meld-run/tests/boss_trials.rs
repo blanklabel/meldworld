@@ -876,7 +876,11 @@ fn verdicts(
     let pace = if play == Play::Auto { AT_ONCE } else { BY_HAND };
     let mut rows: Vec<_> = trials::trials_of(cell.0).map(|t| (t.watch, 0, 0)).collect();
     // A party of its level on auto-battle falls before its move at half health opens.
-    let level = cell.1 + if ["ashenleviathan", "termina"].contains(&cell.0) { 20 } else { 0 };
+    let level = cell.1 + match cell.0 {
+        "ashenleviathan" | "termina" => 20,
+        "nestiph" => 50,
+        _ => 0,
+    };
     for s in 0..fights {
         let mut battle = set_up(b, cell, classes, level, None, true, s * 7919 + 1);
         for (watch, right) in fight(&mut battle, classes, level, play, pace).verdicts {
@@ -893,7 +897,7 @@ fn auto_battle_does_not_answer_a_boss_s_move() {
     let b = Balance::load_default().unwrap();
     let meets = |cell: (&str, i32)| {
         // Most of them fall to these before many moves have closed.
-        let soon_over = cell == HIDDEN || ["pyrewarden", "termina"].contains(&cell.0);
+        let soon_over = cell == HIDDEN || ["pyrewarden", "termina", "nestiph"].contains(&cell.0);
         let fights = if soon_over { FIGHTS } else { FEW };
         let mut met = Vec::new();
         for (name, classes) in every_party() {

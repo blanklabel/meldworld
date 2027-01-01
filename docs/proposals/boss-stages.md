@@ -279,6 +279,9 @@ with them.
 | **4. The seed** | *"Something of mine, in {hero}."* It drinks every heal that hero is given, and bursts over everybody if it is fed enough. Leave them hurt and it withers. The healer has to do nothing, and everyone else has to keep that hero alive. |
 | **5. She dies** | *"There. Was that so hard?"* She does fall. Then everything still lying there begins to flower, and she comes up out of it. How much of her comes back is how many bodies were left. A clean floor, and she stays down. |
 
+Built in DG-221. Each of the first four has a stage of its own. The hero with the seed has to guard, or its
+bites feed it too; otherwise a party with no healer would have nothing to do.
+
 ### Slake (EB-4): five gimmicks
 
 **Builds:** *appetite*. Every indulgence is a step of power for him, and he remembers who had it.
