@@ -164,6 +164,15 @@ fn of(m: &Moment) -> Look {
             flare: Vec3::new(0.60, 0.24, 0.06) * lost,
             ..plain
         },
+        Kind::Under => Look {
+            tint: Vec3::new(1.14, 0.84, 0.66),
+            saturation: 0.80,
+            dark: mix(0.66, 0.50, m.held * near) * (1.0 - 0.5 * won),
+            spot: hero,
+            radius: mix(0.40, 0.24, m.held),
+            flare: Vec3::new(0.70, 0.26, 0.05) * lost,
+            ..plain
+        },
         Kind::Both => Look {
             tint: Vec3::new(1.02, 0.90, 1.06),
             saturation: 0.95,
@@ -321,13 +330,14 @@ fn of(m: &Moment) -> Look {
         Kind::Breath => Look {
             tint: Vec3::new(1.06, 0.90, 0.78).lerp(Vec3::new(1.24, 0.74, 0.50), m.held),
             saturation: mix(mix(0.60, 0.22, near), 0.95, m.held),
-            blur: mix(0.007, MOST_BLUR, near) * (1.0 - 0.45 * won) * (1.0 - m.held),
+            blur: mix(0.004, 0.010, near) * (1.0 - 0.45 * won) * (1.0 - m.held),
             pull: mix(0.05, 0.16, near) * (1.0 - 0.45 * won) * (1.0 - m.held),
             dark: 0.86,
             light: mix(0.86, 0.72, near),
             spot: boss,
-            radius: mix(0.62, 0.46, near),
-            spared: 0.25,
+            radius: 0.44,
+            // Which of its rings the fire is at has to be plain to see.
+            spared: 1.0,
             flare: Vec3::new(0.40, 0.14, 0.03) * lost,
             ..plain
         },
@@ -601,11 +611,11 @@ mod tests {
     }
 
     #[test]
-    fn the_sermon_drains_every_colour_and_the_breath_loses_all_focus() {
+    fn the_sermon_drains_every_colour_and_the_breath_leaves_the_body_sharp() {
         assert_eq!(look(&moment(Kind::Hush), 1.0).unwrap().grade.w, 0.0);
-        let sharpest_first = |kind| look(&Moment { left: 0.0, progress: 0.0, ..moment(kind) }, 1.0).unwrap().lens.x;
-        assert_eq!(sharpest_first(Kind::Breath), MOST_BLUR);
-        assert!(ROWS.iter().all(|r| sharpest_first(r.kind) <= MOST_BLUR));
+        let last = |kind| look(&Moment { left: 0.0, progress: 0.0, ..moment(kind) }, 1.0).unwrap();
+        assert!(last(Kind::Breath).lens.x > 0.0 && last(Kind::Breath).spot.w == 1.0);
+        assert!(ROWS.iter().all(|r| last(r.kind).lens.x <= MOST_BLUR));
     }
 
     #[test]

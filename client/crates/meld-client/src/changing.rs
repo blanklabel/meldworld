@@ -57,6 +57,8 @@ fn sounds(look: Option<&str>) -> [Cue; 2] {
         Some("welded") => [Cue::FireWhoosh, Cue::PlatesClang],
         Some("unlit") => [Cue::FireWhoosh, Cue::FireOut],
         Some("cloaked") => [Cue::FireBurst, Cue::FireWhoosh],
+        Some("risen") => [Cue::StoneCrack, Cue::StoneShatter],
+        Some("drawing") => [Cue::BreathIn, Cue::FireBurst],
         Some("gilt") => [Cue::StoneCrack, Cue::SongSwell],
         Some("white") => [Cue::StoneShatter, Cue::SongSwell],
         Some("bright") => [Cue::StoneCrack, Cue::CrackWide],
@@ -142,6 +144,8 @@ pub(crate) fn wear_the_look(
     mut sfx: ResMut<Sfx>,
     mut fx: ResMut<BattleFx>,
     mut now: ResMut<Changing>,
+    mut rings: ResMut<crate::worm::Rings>,
+    mut images: ResMut<Assets<Image>>,
     mut actors: Query<(&BattleActor, &mut CharSprite), Without<Dissolving>>,
     mut quads: Query<(&SpriteQuad, &mut Transform), Without<BattleActor>>,
 ) {
@@ -181,6 +185,10 @@ pub(crate) fn wear_the_look(
         still = shadow;
         clips.iter_mut().for_each(|c| c.1 = strikes.clone());
     }
+    if builds(boss) == Some(Built::Heat) && frame.is_none() {
+        let sinks = s.art.get("risen").map(|a| a.change.as_slice());
+        crate::worm::heated(&mut rings, &wa.server, &mut images, him, sinks, &mut still, &mut clips);
+    }
     let turning = frame.is_some();
     let still = frame.unwrap_or(still);
     for (actor, mut sprite) in &mut actors {
@@ -190,7 +198,7 @@ pub(crate) fn wear_the_look(
         if turning && sprite.action.is_some() {
             sprite.action = None;
         }
-        let ready = |i: &Handle<Image>| wa.server.is_loaded(i);
+        let ready = |i: &Handle<Image>| wa.server.is_loaded(i) || i.path().is_none() && images.contains(i);
         if sprite.frames.idle[0] != still && ready(&still) {
             sprite.frames.idle = std::array::from_fn(|_| still.clone());
         }

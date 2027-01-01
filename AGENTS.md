@@ -2627,6 +2627,8 @@ nobody acting. The Briar Lord met again on the Underfold's floors 4 and 6 is
 `make_briarlord_looks.py`; `MELD_BATTLE=1 MELD_WORDS=briarlord_returned[2|3|4][+showing|+change]` shows them.
 The Weeping Colossus (`DG-207`, `sorrow.rs`, `storm.rs`) is `weepingcolossus[2|3]`, and `+dry` stops the rain
 that mends it (`downpour.rs`).
+The Ashen Leviathan (`DG-198`) is drawn cold by `make_worm.py`, with a map of its rings under `maps/`, and
+the client lights and breaks them as the fight goes (`worm.rs`), so a new picture of it needs its map too.
 
 **THE ALL-FATHER IS A SECRET, AND NOTHING MAY GIVE HIM AWAY** (`DG-87`, CANON D29). The way down to
 him is a crack one small slime opens if it is followed, on one of the Underfold's floors 7 to 9. The

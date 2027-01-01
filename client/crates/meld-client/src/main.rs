@@ -116,6 +116,7 @@ mod changing; // a boss whose fight has stages, changing its look
 mod gloam; // DG-209: the Gloamhound's Shades, and the dark they bring
 mod choir; // DG-211: the Choirmother's Choristers
 mod cinders; // DG-212: the Pyrewarden's Cinders
+mod worm; // DG-198: the Ashen Leviathan's rings
 mod chat; // the chat box
 mod growing; // DG-204: a slime pulling in two, a fungus throwing spores, a wolf howling
 mod guide; // DG-104: who teaches the first delve, and the two lessons a fight stops for
@@ -521,6 +522,7 @@ fn main() {
         .init_resource::<boss_words::BossWords>()
         .init_resource::<allfather::Shape>()
         .init_resource::<changing::Changing>()
+        .init_resource::<worm::Rings>()
         .init_resource::<gloam::Gloom>()
         .init_resource::<ability_scene::Looks>()
         .init_resource::<world_fx::WorldFx>()

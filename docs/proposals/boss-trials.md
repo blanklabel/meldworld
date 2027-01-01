@@ -90,8 +90,9 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **weepingcolossus**, second stage | `Chained`: each of the two tied heroes strikes while the other guards | Acts | yes | 28% to both |
 | **weepingcolossus**, third stage | `Wings`: the hero inside strikes twice, then all strike out of a guard | Acts | yes | It mends |
 | **miredrowned** | `Guards`: one Defend a hero | Acts | | 18% to all |
-| **ashenleviathan** | `Bare`: strike the one bare scale of three | Channel | yes | 18% to all |
-| **ashenleviathan**, Injured | `Breath`: strike, then all guard | Channel | | 18% to each, 6% if guarding |
+| **ashenleviathan** | `Bare`: strike the one bare ring of three | Acts | yes | 11% to all |
+| **ashenleviathan**, second stage | `Under`: whoever it stops under guards | Acts | yes | 24% to that hero, 8% if guarding |
+| **ashenleviathan**, third stage | `Inhale`: strike while its fire is at a broken ring, or all guard when it reaches the mouth | Acts | yes | 11% to each, 6% if guarding |
 | **termina** | `Signals`: whoever is lit guards, one after another | Channel | yes | 18% to all |
 | **termina**, Injured | `Body`: break the Cogwright, who fights | Channel | yes | She heals 8% |
 | **nestiph** | `Pods`: have all three cut at once | Acts | yes | 18% to all |
@@ -130,13 +131,15 @@ to 3% of its HP or two blows from each of them, whichever comes first, so a part
 lasts until that hero acts again, and may be renewed. Held with nobody to help, a hero forces them
 alone by guarding three times.
 
-**The leviathan's scales** rise as three bodies, of which one shows bare hide. A blow on that one counts
+**The leviathan's rings** rise as three bodies, of which one shows bare hide. A blow on that one counts
 and the bare spot moves to another; a blow on a shut one burns the striker for 8%. It wants one
-blow a hero and never fewer than two. All-enemy blows do neither. No scale can be killed, and the
+blow a hero and never fewer than two. All-enemy blows do neither. None can be killed, and the
 leviathan itself is shelled.
 
-**Its breath** draws in for nine seconds, wanting one blow a hero, and is then held for nine. When it
-comes out, every hero able to act must be standing in a guard. Missed, a hero in one still pays only 6%.
+**Its breath** climbs its body a ring at a time, and waits at each ring a party has broken. Three blows
+struck while it waits empty it; one struck at any other time drives it on and makes it take one more.
+If it gets to the mouth, every hero able to act must be standing in a guard before it comes out.
+Missed, a hero in one still pays only 6%.
 
 **Termina's signals** light one hero at a time, and only that hero's guard passes the light on. A
 guard from anybody else sets the line back to the first lamp.
@@ -186,19 +189,21 @@ No new messages. Tokens ride `statuses`:
 
 | Token | On | Meaning |
 |---|---|---|
-| `trial:<watch>` | boss | One is open: `plates`, `wake`, `brace`, `bare`, `breath`, `marked`, `body`, `guards`, `no_strikes`, `silence`, `wait` |
+| `trial:<watch>` | boss | One is open: `plates`, `wake`, `brace`, `bare`, `under`, `inhale`, `marked`, `body`, `guards`, `no_strikes`, `silence`, `wait` |
 | `trial_left:<0-100>` | boss | How much is left to do, exact where it is counted and in tens where not. `plates` can go back up. Absent for `no_strikes` and `silence`, and for `wait` until it cracks |
-| `trial_count:<n>` | boss | Plates, blows or guards still wanted. For `wait`, only once it cracks, and for `breath` only until it is held |
+| `trial_count:<n>` | boss | Plates, blows or guards still wanted. For `wait`, only once it cracks |
 | `trial_offences:<n>` | boss | Strikes or sounds it forbade, or blows struck too soon |
 | `trial_secs:<n>` | boss | Seconds left |
-| `trial_clock:<left>/<of>` | boss | Seconds the words have left to run, of how many. The window, for `wait` the time until it cracks, and for `breath` the half it is in |
+| `trial_clock:<left>/<of>` | boss | Seconds the words have left to run, of how many. The window, for `wait` the time until it cracks, and for `inhale` only once it is at the mouth |
 | `trial_grudge:<n>` | boss | Misses not yet answered for |
 | `trial_rage:<n>` | boss | Steps past `rage_after_ticks` |
 | `trial_mark` | hero | The hero it names, took or holds |
 | `trial_lies_open` | boss | Its move was answered and it lies open |
-| `trial_guard` | hero | Stands in a guard that `plates`, `brace` or `breath` reads |
-| `trial_bare` | body | The scale with its hide showing |
-| `trial_hold` | boss | The breath is in, and held |
+| `trial_guard` | hero | Stands in a guard that `plates`, `brace` or `inhale` reads |
+| `trial_bare` | body | The ring with its hide showing |
+| `trial_hold` | boss | For `inhale`, its fire is at a broken ring |
+| `trial_ring:<n>` | boss | `inhale`: how far its fire has climbed, 10 at the mouth |
+| `trial_cracks:<n>` | boss | Rings of it broken, for the rest of the fight |
 | `summoned` | body | Called by a trial, worth nothing |
 
 - **Opening:** a `Channel` sends `battle.telegraph_started` with the tell and the true end tick; an `Acts`
@@ -240,7 +245,7 @@ No new messages. Tokens ride `statuses`:
   | Weeping Colossus | The edges of the picture fold in. In the rain the words are strung on a chain between two heroes; split with light, stone wings close round one | |
   | Miredrowned | Water climbs the screen | It goes under |
   | Ashenleviathan | Scales cover the picture, and fall with each blow | |
-  | Ashenleviathan's breath | The picture is dragged to its mouth, far out of focus; held, it stands sharp and hot | A blast of heat |
+  | Ashenleviathan's breath | The picture is dragged to its mouth, out of focus, and only the worm stays sharp; held, all of it is sharp and hot. Under the floor, cracks open at one hero's feet and then another's | A blast of heat |
   | Termina's signals | Night, and a head lamp getting nearer | It comes through |
   | Termina's Cogwright | Brass wheels bite in from two corners, slower as she is hurt | They spin up |
   | Nestiph's pods | Green, and breathing | It bursts |

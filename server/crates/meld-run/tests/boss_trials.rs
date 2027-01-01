@@ -96,17 +96,20 @@ fn authored_size(boss: &str) -> i64 {
             include_str!("../../meld-dungeon-content/content/delve/sunken_garden.dungeon.toml"),
             "[boss.B1]\nsprite = \"briarlord\"\non_enter_spawn = true\nhp_percent = ".to_string(),
         ),
+        "ashenleviathan" => (
+            include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
+            "[boss.B5]\nsprite = \"ashenleviathan\"\non_enter_spawn = true\nhp_percent = ".to_string(),
+        ),
         _ => (
             include_str!("../../meld-dungeon-content/content/delve/underfold.dungeon.toml"),
             format!("{boss} = "),
         ),
     };
-    let sizes = src.split_once("boss_hp_percent = {").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
+    let sizes = src.split_once("boss_hp_percent = {").filter(|_| boss != "ashenleviathan").map_or(src, |s| s.1.split('}').next().unwrap_or(""));
     match sizes.split_once(&entry) {
         Some((_, v)) => {
             v.split(|c: char| !c.is_ascii_digit()).next().and_then(|v| v.parse().ok()).expect("a number")
         }
-        None if boss == "ashenleviathan" => 100,
         None => panic!("{boss} has no authored size"),
     }
 }
