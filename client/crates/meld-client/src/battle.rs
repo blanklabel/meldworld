@@ -600,7 +600,7 @@ pub(crate) fn spawn_enemy_actor(
     let boss_frames = boss_key.and_then(|k| wa.boss_frames(k));
     let h = boss_key.filter(|_| boss_frames.is_some()).map_or(h, |k| h * 1.5 * stature::size_of(k));
     let summoned = crate::boss_words::summoned_look(wa, &c.name, &c.id);
-    let made = [(crate::boss_words::COGWRIGHT, "cogwright"), (crate::boss_words::VATMOTHER, "vatmother")].into_iter().find(|m| c.name == m.0).map(|m| m.1);
+    let made = [(crate::boss_words::COGWRIGHT, "cogwright"), (crate::boss_words::VATMOTHER, "vatmother"), (crate::boss_words::VELVETMAW, "velvetmaw")].into_iter().find(|m| c.name == m.0).map(|m| m.1);
     let span = boss_key.or(made).map_or_else(ArtSpan::default, stature::span_of);
     let h = h * summoned.as_ref().map_or(1.0, |s| s.2);
     // An ordinary creature with an installed sprite set is animated here too, and a
@@ -905,7 +905,7 @@ pub(crate) fn sync_battle_actors(
     }
     bcam.caught = caught;
     let turn = bcam.turn;
-    let on_a_road = |id: &str| battle.view(id).is_some_and(crate::allfather::is_little);
+    let on_a_road = |id: &str| battle.view(id).is_some_and(|c| crate::allfather::is_little(c) || crate::dining::is_dish(c));
     stood.0 = q.iter().filter(|(_, a, _)| !on_a_road(&a.id)).map(|(_, a, t)| (a.id.clone(), t.translation)).collect();
     for (ent, ..) in &q {
         commands.entity(ent).despawn();
@@ -918,7 +918,7 @@ pub(crate) fn sync_battle_actors(
     let mut enemies: Vec<&CombatantView> = Vec::new();
     let mut little: Vec<&CombatantView> = Vec::new();
     for c in battle.combatants.iter().filter(|c| in_the_arena(c, &dissolving) || growing_back(&battle, c)) {
-        if crate::allfather::is_little(c) {
+        if crate::allfather::is_little(c) || crate::dining::is_dish(c) {
             little.push(c);
         } else if !c.is_player {
             enemies.push(c);
@@ -1006,7 +1006,7 @@ pub(crate) fn sync_battle_actors(
     let (front_n, back_n) =
         (rear.iter().filter(|b| !**b).count(), rear.iter().filter(|b| **b).count());
     let (h, gap) = (stage.foe, stage.gap);
-    // On a road of their own ([`crate::allfather::walk_them_home`]), so they push nobody along.
+    // In places of their own ([`crate::allfather::walk_them_home`], [`crate::dining::set_the_table`]), so they push nobody along.
     for c in little {
         let at = turn.seat((Vec3::new(0.0, 0.0, stage.middle), Vec2::new(0.0, 1.0)));
         spawn_enemy_actor(&mut commands, &wa, &mut mats, &mut rings, &mut banked, digits.as_deref(), c, at, h);

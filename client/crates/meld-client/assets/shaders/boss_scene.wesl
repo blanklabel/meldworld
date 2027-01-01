@@ -50,6 +50,11 @@ const KIND_COLD: i32 = 45;
 const KIND_VAT: i32 = 46;
 const KIND_SEED: i32 = 47;
 const KIND_UNDYING: i32 = 48;
+const KIND_DISHES: i32 = 49;
+const KIND_MIMIC: i32 = 50;
+const KIND_BILL: i32 = 51;
+const KIND_LATE: i32 = 52;
+const KIND_ROUND: i32 = 53;
 
 // Above this an alpha means "leave this pixel alone". Every other surface writes 1.
 const KEPT: f32 = 1.05;

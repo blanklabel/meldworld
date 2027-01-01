@@ -204,9 +204,10 @@ impl Battle {
             if hero && self.fighters[i].alive && (struck || self.echo_minds(i)) {
                 want.push(AGAIN.to_string());
             }
-            if let Some(s) = self.again.swung.iter().filter(|s| s.at == i).min_by_key(|s| s.lands) {
-                let of = (s.lands - s.began).max(1);
-                let left = (s.lands.saturating_sub(now) * LATE_STEPS).div_ceil(of);
+            let late = self.again.swung.iter().filter(|s| s.at == i).min_by_key(|s| s.lands).map(|s| (s.began, s.lands));
+            if let Some((began, lands)) = late.or_else(|| self.hour_over(i)) {
+                let of = (lands - began).max(1);
+                let left = (lands.saturating_sub(now) * LATE_STEPS).div_ceil(of);
                 want.push(format!("{LATE_TOKEN}{left}/{LATE_STEPS}"));
             }
             if self.fighters[i].undoes.is_some() {

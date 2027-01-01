@@ -4410,6 +4410,44 @@ undying_every_ticks = 30
 lone_undying_first_ticks = 100
 lone_undying_every_ticks = 70
 rise_heal = 0.05              # of her max HP, for each that opened
+# Slake (DG-222).
+appetite_most = 5             # steps of power
+waiter_hp_mult = 1.2          # Velvetmaw, of a body of his
+serves_every_turns = 2        # she brings him something, a step of power
+dishes_ticks = 110
+lone_dishes_ticks = 200
+lone_dishes = 2
+dish_hit = 0.16               # of max HP, for leaving it to go cold
+sweet_mult = 2.0              # one blow at him
+lead_beats = 3
+lead_raise_ticks = 12         # he starts a thing, and it does not count yet
+lead_first_ticks = 42
+lead_quicker = 0.85
+lone_lead_mult = 1.8
+copied_hit = 0.14             # to a friend, or to a hero alone
+bill_most = 3                 # a hero
+bill_first_ticks = 45
+bill_gap_ticks = 20
+bill_hit = 0.16
+bill_hit_guarded = 0.03
+
+# Ometus. Blows already struck, each hero's on its own clock. A guard meets one.
+hours_each = 2
+lone_hours = 3
+hours_first_ticks = 60
+hours_gap_ticks = 12          # between one hero's and the next
+hours_lap_ticks = 85          # at least, between two of one hero's
+hour_hit = 0.24
+hour_hit_guarded = 0.03
+# While the hours are lit he sees it all, and then does it all back.
+lit_ticks = 60
+lone_lit_ticks = 90
+round_most = 8
+round_rest_ticks = 45         # before the first of it comes back
+round_gap_ticks = 16
+round_hit = 0.24
+round_hit_guarded = 0.03
+round_mend = 0.01             # for a turn that was neither a blow nor a guard
 
 [boss_trials]
 acts_quicker = 1.7            # a boss with moves fills its bar this much quicker, so it attacks and casts around them...

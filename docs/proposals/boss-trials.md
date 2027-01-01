@@ -112,7 +112,7 @@ Before this, ten of the eleven bosses asked nothing of the player beyond curing 
 | **allfather** | `Homeward`: cut down the three that crawl home before they get there | Acts | | Each one home heals him 2% and teaches him |
 | **allfather**, Injured | `Homecoming`: the same for six at once | Channel | | as above |
 | **ometus** | `Echo`: no hero does the same thing twice running | Acts | | 12% to all for each time one did, to 35% |
-| **ometus**, Injured | `Signals`, `Pods` and `Feed` in turn, in four fifths of the time | mixed | yes | as theirs |
+| **ometus**, stages 2 to 4 | `Signals`, `Pods` and `Feed`, in four fifths of the time | mixed | yes | as theirs |
 
 Costs are the first miss of a fight.
 
@@ -160,7 +160,8 @@ never all down. A party smaller than three gets longer. Her Vatmother, her seed 
 
 **Slake** wants exactly one blow a hero, and never fewer than two. Then he has to be left alone for
 seven seconds, and everyone who takes a turn while the table is laid must have guarded in one of
-them. That last rule is what auto-battle cannot do by luck.
+them. That last rule is what auto-battle cannot do by luck. His dishes, his copying and his bill
+(`DG-222`) are in [dungeons.md](../behaviors/dungeons.md), and so are all of Ometus's (`DG-223`).
 
 **The All-Father's slimes** (DG-87) roll off him, hit as they go, and crawl back. The first is home after
 `homeward_first_ticks` and the rest one by one. One that gets there heals him and **teaches** him: whatever
@@ -266,7 +267,12 @@ No new messages. Tokens ride `statuses`:
   | Nestiph's seed | Grey, with light only on the hero who has it | It flowers over everybody |
   | Nestiph, down | Almost no color, and more of it as each body is about to open | All the color comes back with her |
   | Slake's table | Drapes down both sides, drawn in as he waits | |
+  | Slake's dishes | Warm, and colder as they are left | A red flash as he eats |
   | Slake's chair | Dark but for the one it is for | |
+  | Slake, copied | Cold and silver, gold while it counts | A red flash |
+  | Slake's bill | Dark but for whoever is next | A red flash |
+  | Ometus, already done | Sand, and darker as it runs out | A flash of sand |
+  | Ometus's still point | Bright gold while the hours are lit, then blue and dark | A blue flash |
   | The All-Father's slimes | Dim and green while they are out; violet and closing in when he calls them all | They close over it |
   | Ometus's moment | Nearly grey, and doubled by a moment ago | |
 

@@ -7,6 +7,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 use meld_proto::statuses::{AGAIN, LATE_TOKEN, WEARS_TOKEN};
+use meld_proto::trials::owes_on;
 
 use crate::battle::BattleActor;
 use crate::delve_build::{cap, small, stuff, Shape, Tile};
@@ -332,7 +333,7 @@ fn after_images(
     time: Res<Time>,
 ) {
     let Some(wa) = wa else { return };
-    let waits = |id: &str| battle.alive(id) && battle.view(id).is_some_and(|c| c.statuses.iter().any(|s| s == AGAIN));
+    let waits = |id: &str| battle.alive(id) && battle.view(id).is_some_and(|c| c.statuses.iter().any(|s| s == AGAIN) || owes_on(&c.statuses) > 0);
     for (e, a) in &shown {
         if !waits(&a.0) {
             commands.entity(e).despawn();

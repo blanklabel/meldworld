@@ -48,8 +48,14 @@ mod choir;
 mod cinders;
 mod parts;
 mod sprouts;
+mod hours;
+#[cfg(test)]
+mod hours_tests;
+mod table;
 #[cfg(test)]
 mod sprouts_tests;
+#[cfg(test)]
+mod table_tests;
 #[cfg(test)]
 mod parts_tests;
 mod worm;
@@ -5798,6 +5804,7 @@ impl Battle {
         self.grows_hotter(actor_i);
         self.bolts_another_on(actor_i);
         self.a_grub_hatches(actor_i);
+        self.is_waited_on(actor_i, events);
         if self.trial_only_strikes(actor_i) {
             return self.resolve_monster_turn(actor_i);
         }
@@ -7453,6 +7460,7 @@ impl Battle {
                 f.statuses.push(GREEDY.to_string());
             }
         }
+        self.had_some_already();
     }
 
     fn a_turn_of(&self, i: usize, callout: Option<&str>, ty: Option<DamageType>, effects: Vec<ResolvedEffect>) -> Resolution {

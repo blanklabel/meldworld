@@ -609,7 +609,7 @@ pub(crate) fn drive_rings(
         }
         // A body that is down has no health to report and no turn to take, unless it is growing back.
         let back = crate::battle::grown_back(&battle, c);
-        let want = if c.hp > 0 || back.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        let want = if (c.hp > 0 || back.is_some()) && !crate::dining::is_dish(c) { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;
         }

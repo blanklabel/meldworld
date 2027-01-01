@@ -26,6 +26,8 @@ mod cinders;
 mod worm;
 mod engine;
 mod garden;
+mod table;
+mod hours;
 mod little;
 mod major;
 mod sorrow;
@@ -79,6 +81,8 @@ pub(crate) struct WordsInput {
     pub(crate) spills: bool,
     /// Blows needed (plates to draw). 0 = unknown.
     pub(crate) goal: u32,
+    /// What he is doing for the party to do after him ([`meld_proto::trials::SHOWS_TOKEN`]).
+    pub(crate) shows: Option<&'static str>,
     /// 0..1 in tenths, rounded down: toward answered, or for a restraint move, how badly it is failing.
     pub(crate) progress: f32,
     /// How many of the bodies got where they were going.
@@ -137,6 +141,11 @@ pub(crate) enum Kind {
     Vat = 46,
     Seed = 47,
     Undying = 48,
+    Dishes = 49,
+    Mimic = 50,
+    Bill = 51,
+    Late = 52,
+    Round = 53,
 }
 
 impl Kind {
@@ -744,6 +753,18 @@ pub(crate) const ROWS: &[Row] = &[
     Row {
         boss: "slake",
         row: 1,
+        kind: Kind::Dishes,
+        hold: 1.0,
+        opens: Cue::DoorOpen,
+        turns: Some(Cue::Goblet),
+        bed: None,
+        hit: Some(Cue::PlatesLock),
+        answered: Cue::PlatesFall,
+        missed: Cue::Gorge,
+    },
+    Row {
+        boss: "slake",
+        row: 2,
         kind: Kind::Seat,
         hold: 1.0,
         opens: Cue::Goblet,
@@ -752,6 +773,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: None,
         answered: Cue::ThornWither,
         missed: Cue::JawsSnap,
+    },
+    Row {
+        boss: "slake",
+        row: 3,
+        kind: Kind::Mimic,
+        hold: 0.9,
+        opens: Cue::Goblet,
+        turns: Some(Cue::PlateHit),
+        bed: None,
+        hit: Some(Cue::SignalBell),
+        answered: Cue::StoneShatter,
+        missed: Cue::Gulp,
+    },
+    Row {
+        boss: "slake",
+        row: 4,
+        kind: Kind::Bill,
+        hold: 1.0,
+        opens: Cue::Coins,
+        turns: Some(Cue::Tick),
+        bed: None,
+        hit: Some(Cue::Coins),
+        answered: Cue::HushLift,
+        missed: Cue::Gorge,
     },
     Row {
         boss: "ometus",
@@ -800,6 +845,30 @@ pub(crate) const ROWS: &[Row] = &[
         hit: Some(Cue::Gulp),
         answered: Cue::Goblet,
         missed: Cue::Gorge,
+    },
+    Row {
+        boss: "ometus",
+        row: 4,
+        kind: Kind::Late,
+        hold: 1.0,
+        opens: Cue::Rewind,
+        turns: Some(Cue::Tick),
+        bed: Some(Cue::Tick),
+        hit: Some(Cue::JawsSnap),
+        answered: Cue::MomentPass,
+        missed: Cue::StoneShatter,
+    },
+    Row {
+        boss: "ometus",
+        row: 5,
+        kind: Kind::Round,
+        hold: 1.0,
+        opens: Cue::SignalBell,
+        turns: Some(Cue::Tick),
+        bed: Some(Cue::Tick),
+        hit: Some(Cue::Rewind),
+        answered: Cue::MomentPass,
+        missed: Cue::Rewind,
     },
     Row {
         boss: "hindmost",
@@ -934,6 +1003,8 @@ struct Show {
     /// Who the finger was on before, and seconds since it left them.
     was: Option<String>,
     swung: f32,
+    /// What he was doing before this.
+    did: Option<&'static str>,
     said_to: Option<String>,
     heard: u32,
 }
@@ -980,6 +1051,7 @@ impl Show {
             ties: [(0.0, 0.0); 2],
             was: None,
             swung: SWING,
+            did: None,
             said_to: input.marked.clone(),
             heard: input.moves,
             input: WordsInput { phase: Phase::Open, ..input.clone() },
@@ -1051,7 +1123,11 @@ impl Show {
                         play(Cue::JawsSnap);
                         play(Cue::PlateHit);
                     } else if now.phase == Phase::Open && now.holding && !self.input.holding {
-                        play(if self.row.kind == Kind::Reach { Cue::JawsStrain } else { Cue::Hush });
+                        play(match self.row.kind {
+                            Kind::Reach => Cue::JawsStrain,
+                            Kind::Mimic => Cue::PlateHit,
+                            _ => Cue::Hush,
+                        });
                     } else if now.phase == Phase::Open && now.progress > self.input.progress + 1e-3 {
                         self.blow = 1.0;
                         self.row.hit.into_iter().for_each(&mut play);
@@ -1083,6 +1159,10 @@ impl Show {
                             Kind::Under => Cue::StoneCrack,
                             _ => Cue::ThornCreak,
                         });
+                    }
+                    if now.shows != self.input.shows && now.shows.is_some() {
+                        (self.did, self.swung) = (self.input.shows, 0.0);
+                        play(Cue::JawsStrain);
                     }
                     if self.row.kind == Kind::Cold && now.phase == Phase::Open && now.bare.is_some() && now.bare != self.input.bare {
                         play(Cue::HitLightning);
@@ -1535,6 +1615,11 @@ fn compose(show: &Show, stage: &Stage, page: &mut Page) {
         Kind::Vat => garden::vat(&scene, page),
         Kind::Seed => garden::seed(&scene, page),
         Kind::Undying => garden::undying(&scene, page),
+        Kind::Dishes => table::dishes(&scene, page),
+        Kind::Mimic => table::mimic(&scene, page),
+        Kind::Bill => table::bill(&scene, page),
+        Kind::Late => hours::late(&scene, page),
+        Kind::Round => hours::round(&scene, page),
         Kind::Crawl => little::crawl(&scene, page),
         Kind::Gather => little::gather(&scene, page),
     }
@@ -2908,7 +2993,7 @@ pub(crate) const DROWNED: &str = "Drowned";
 pub(crate) const CHORISTER: &str = "Chorister";
 pub(crate) const CINDER: &str = "Cinder";
 pub(crate) const SCALE: &str = "Scale";
-pub(crate) use meld_proto::trials::{COGWRIGHT, GROWTH, GRUB, VATMOTHER};
+pub(crate) use meld_proto::trials::{COGWRIGHT, GROWTH, GRUB, VATMOTHER, VELVETMAW};
 pub(crate) const POD: &str = "Pod";
 /// Seconds; the length of the grinding cue.
 const RISE: f32 = 1.9;
@@ -2929,6 +3014,8 @@ pub(crate) fn summoned_look(
         POD => Some((still_frames(&wa.server, RIPE), Color::srgb(1.35, 1.35, 1.35), 1.15)),
         COGWRIGHT => Some((wa.boss_frames("cogwright")?, Color::WHITE, 1.1)),
         VATMOTHER => Some((wa.boss_frames("vatmother")?, Color::WHITE, 1.15)),
+        VELVETMAW => Some((wa.boss_frames("velvetmaw")?, Color::WHITE, 1.3)),
+        name if meld_proto::trials::DISHES.contains(&name) => Some((crate::dining::frames(&wa.server, name), Color::WHITE, crate::dining::SIZE)),
         GROWTH => Some((crate::sprouting::frames(&wa.server, id), Color::WHITE, 1.1)),
         GRUB => Some((wa.creature_frames("rot_grub", crate::world_render::Rank::Alone, None)?, Color::WHITE, 0.7)),
         crate::allfather::SLIMELING => {
