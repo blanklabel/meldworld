@@ -49,7 +49,7 @@ help:
 	@echo "  make play-solo    Run the SELF-CONTAINED build: one native window, server"
 	@echo "                     baked in (in-memory DB, no Postgres, no config). Great"
 	@echo "                     for a quick local try; state is ephemeral (resets on exit)."
-	@echo "  make dist         Build the shippable single-file QA binary (embeds the"
+	@echo "  make dist         Build the shippable single-file game (embeds the"
 	@echo "                     server + all assets). Hand the one file to a remote tester;"
 	@echo "                     they just run it — no Rust, no Postgres, nothing beside it."
 	@echo "  make host-package  Pack the server for a rented machine, with its database and"
@@ -94,17 +94,17 @@ host-package:
 	@host/package.sh $(or $(ARCH),amd64)
 
 dist:
-	@echo "→ Building the shippable single-file QA binary (release; first build is slow)…"
+	@echo "→ Building the shippable single-file game (release; first build is slow)…"
 	cd client && cargo build -p meld-client --features embedded-server --release
 	@mkdir -p "$(DIST_OUT)"
 	@cp "$(SOLO_BIN)" "$(DIST_OUT)/$(DIST_NAME)"
 	@echo ""
-	@echo "✔ Self-contained QA binary:  $(DIST_OUT)/$(DIST_NAME)"
+	@echo "✔ Self-contained game:  $(DIST_OUT)/$(DIST_NAME)"
 	@echo "  size: $$(du -h "$(DIST_OUT)/$(DIST_NAME)" | cut -f1)   (one file — no Postgres, no assets folder, no config)"
 	@echo "  Hand it to a tester; they just run it. Party/flags still work via env, e.g.:"
 	@echo "    MELD_PARTY=squire,psyker,resonant,squire $(DIST_OUT)/$(DIST_NAME)"
 
-# Cut a cross-platform QA release. Tags the LATEST origin/main (not your local
+# Cut a cross-platform release. Tags the LATEST origin/main (not your local
 # branch — releases ship canonical main, and this sidesteps tagging an orphaned
 # commit) with VERSION, then pushes the tag. The `dist` GitHub Actions workflow
 # picks up the `v*` tag, builds for win/mac/linux (x86-64 and ARM64)/Android/iOS, and attaches
@@ -121,7 +121,7 @@ release:
 		echo "✗ tag $(VERSION) already exists (local or remote) — pick a new version"; exit 1; \
 	fi
 	@echo "→ Tagging origin/main ($$(git rev-parse --short origin/main)) as $(VERSION) and pushing…"
-	@git tag -a "$(VERSION)" origin/main -m "MELDWORLD $(VERSION) — self-contained QA builds (win/mac/linux/android/ios)"
+	@git tag -a "$(VERSION)" origin/main -m "MELDWORLD $(VERSION) — for Windows, macOS, Linux, Android and iOS"
 	@git push origin "$(VERSION)" || { git tag -d "$(VERSION)" >/dev/null; echo "✗ push failed; removed the local tag. Nothing published."; exit 1; }
 	@echo ""
 	@echo "✔ Pushed $(VERSION). CI is building every platform now (about 40 minutes)."
