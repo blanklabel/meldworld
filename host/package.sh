@@ -9,6 +9,13 @@ cd "$ROOT"
 VERSION="$(git rev-parse --short=10 HEAD)"
 [ -z "$(git status --porcelain -- Cargo.toml Cargo.lock balance shared server host .dockerignore)" ] \
   || VERSION="$VERSION-changed-$(date +%H%M%S)"
+# A game already downloaded cannot be updated from here, so ask before one is broken.
+RELEASED="$(git tag --list 'v*' --sort=-v:refname --merged HEAD | head -1)"
+if [ -n "$RELEASED" ] && number="$(git show "$RELEASED:shared/meld-proto/src/lib.rs" | grep '^pub const PROTOCOL: ')" \
+  && grep -qxF "$number" shared/meld-proto/src/lib.rs && ! git diff --quiet "$RELEASED" -- shared/meld-proto; then
+  echo "! shared/meld-proto has changed since $RELEASED and PROTOCOL has not. If that game can no longer" >&2
+  echo "  play on this server, raise PROTOCOL and release a new game with it." >&2
+fi
 docker buildx build --platform "linux/$ARCH" --load -f host/Dockerfile -t "meld-server:$VERSION" .
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT

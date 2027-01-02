@@ -6,29 +6,44 @@ x-logs: &logs
   driver: json-file
   options: { max-size: 10m, max-file: "3" }
 
+# Every container starts with no privileges and a disk it cannot write to, and gets back only what
+# it needs.
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  restart: unless-stopped
+  logging: *logs
+
 services:
   # Only one copy may ever run: every run in progress is in its memory. Compose stops the old
   # one before it starts a new one.
   server:
+    <<: *locked
     image: meld-server:${MELD_VERSION}
     container_name: meld-server
-    restart: unless-stopped
+    networks: [inside, data]
     environment:
       MELD_DATABASE_URL: postgres://meld:${MELD_PGPASSWORD}@postgres:5432/meldworld
       MELD_DB_CONNECTIONS: ${MELD_DB_CONNECTIONS:-8}
+      # Caddy is the only way in, so the address it passes on can be trusted. Never publish a
+      # port for this container.
+      MELD_PUBLIC: "1"
+      MELD_SIGNUP: ${MELD_SIGNUP:-open}
     depends_on:
       postgres: { condition: service_healthy }
     stop_grace_period: 30s
     mem_limit: 400m
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    logging: *logs
 
   postgres:
+    <<: *locked
     image: postgres:16
     container_name: meld-postgres
-    restart: unless-stopped
+    networks: [data]
+    # To take over its own files when it starts, then become an ordinary user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    tmpfs: [/tmp, /var/run/postgresql]
     command: postgres -c shared_buffers=64MB -c max_connections=30
     environment:
       POSTGRES_USER: meld
@@ -42,12 +57,14 @@ services:
     stop_grace_period: 60s
     mem_limit: 300m
     volumes: ["pgdata:/var/lib/postgresql/data"]
-    logging: *logs
 
   caddy:
+    <<: *locked
     image: caddy:2
     container_name: meld-caddy
-    restart: unless-stopped
+    networks: [outside, inside]
+    cap_add: [NET_BIND_SERVICE]
+    tmpfs: [/config]
     environment:
       MELD_SITE: ${MELD_SITE}
       MELD_ALLOWED: ${MELD_ALLOWED}
@@ -56,7 +73,13 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - certificates:/data
-    logging: *logs
+
+# Only the web server can reach the internet or be reached from it, and only the game can reach
+# the database.
+networks:
+  outside:
+  inside: { internal: true }
+  data: { internal: true }
 
 volumes:
   pgdata:

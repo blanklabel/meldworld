@@ -6,25 +6,57 @@ what it costs: [`proposals/public-server.md`](proposals/public-server.md).
 One machine runs three containers: the game, Postgres, and Caddy, which encrypts every connection. The
 files are in [`host/`](../host/).
 
-> **It stays closed until you open it.** Anybody who can reach the server can make an account, so it
-> turns away every address that is not in `MELD_ALLOWED`. Open it to everyone only once sign-up needs an
-> invite code.
+> **Anybody can make an account** (Don's choice, 2027-01-02). One address can make 10 a day and guess 15
+> passwords in 15 minutes (`[auth]` in `balance.toml`, `SC-35`). To stop new accounts, set
+> `MELD_SIGNUP=closed`. To let in only some addresses, list them in `MELD_ALLOWED`. Both are in
+> `/opt/meldworld/meld.env`.
 
 ## Before you start
 
 - The **domain name**, `meldworld.net`, is bought and is at GoDaddy. The game connects to
   `play.meldworld.net`, which leaves `meldworld.net` itself free for a web page. The name is built into
   every download, so keep paying for the domain.
-- A **personal** Google Cloud account with billing on, and a project for the game. Set a budget with
-  emails at $10 and $20 under Billing → Budgets. It warns you; it does not stop anything.
-- On this Mac: Docker running, and `gcloud` signed in to that account. Check with `gcloud config list`
-  before each session, so nothing lands in a work project.
+- A Google Cloud project for the game alone, with billing on. Ours is `meldworld`, under
+  `don@golem.team`. Set a budget with emails at $10 and $20 under Billing → Budgets. It warns you; it
+  does not stop anything.
+- **Two-step sign-in on that Google account**, with a passkey or a security key. Whoever holds the account
+  holds the server.
+- On this Mac: Docker running, and `gcloud` signed in to that account. Run this first in every terminal
+  you use, so nothing lands in another project:
+
+```bash
+export CLOUDSDK_CORE_PROJECT=meldworld CLOUDSDK_CORE_ACCOUNT=don@golem.team
+```
 
 ## 1. Make the machine
 
-Paste these one at a time. They make a fixed address, one free-size VM, and the rules for who can reach
-it. `STANDARD` matters: Google's default network costs more.
+Paste these one at a time. They make a network for this machine alone, the rules for what may cross
+it, a fixed address and one free-size VM. `STANDARD` matters: Google's default network costs more.
 
+```bash
+gcloud services enable compute.googleapis.com iap.googleapis.com oslogin.googleapis.com
+```
+```bash
+gcloud compute networks create meldworld --subnet-mode=custom
+```
+```bash
+gcloud compute networks subnets create meldworld --network=meldworld --region=us-east1 --range=10.10.0.0/28
+```
+```bash
+gcloud compute firewall-rules create meldworld-web --network=meldworld --allow=tcp:80,tcp:443 --target-tags=meldworld
+```
+```bash
+gcloud compute firewall-rules create meldworld-ssh --network=meldworld --allow=tcp:22 \
+  --source-ranges=35.235.240.0/20 --target-tags=meldworld --enable-logging
+```
+```bash
+gcloud compute firewall-rules create meldworld-out-web --network=meldworld --direction=EGRESS \
+  --action=ALLOW --rules=tcp:80,tcp:443 --destination-ranges=0.0.0.0/0 --priority=1000
+```
+```bash
+gcloud compute firewall-rules create meldworld-out-nothing-else --network=meldworld --direction=EGRESS \
+  --action=DENY --rules=all --destination-ranges=0.0.0.0/0 --priority=65000 --enable-logging
+```
 ```bash
 gcloud compute addresses create meldworld --region=us-east1 --network-tier=STANDARD
 ```
@@ -32,22 +64,22 @@ gcloud compute addresses create meldworld --region=us-east1 --network-tier=STAND
 gcloud compute instances create meldworld --zone=us-east1-b --machine-type=e2-micro \
   --image-family=debian-13 --image-project=debian-cloud \
   --boot-disk-type=pd-standard --boot-disk-size=30GB \
-  --network-tier=STANDARD --address=meldworld --tags=meldworld \
-  --shielded-secure-boot --deletion-protection --no-service-account --no-scopes
-```
-```bash
-gcloud compute firewall-rules create meldworld-web --allow=tcp:80,tcp:443 --target-tags=meldworld
-```
-```bash
-gcloud compute firewall-rules create meldworld-ssh --allow=tcp:22 \
-  --source-ranges=35.235.240.0/20 --target-tags=meldworld
+  --subnet=meldworld --network-tier=STANDARD --address=meldworld --tags=meldworld \
+  --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
+  --deletion-protection --no-service-account --no-scopes \
+  --metadata=enable-oslogin=TRUE,block-project-ssh-keys=TRUE,serial-port-enable=FALSE,enable-guest-attributes=FALSE
 ```
 
-The last rule lets in only Google's own sign-in proxy. A new project also comes with rules that open
-remote login to the whole internet. In a project used for nothing else, remove them:
+Remote login is let in only from Google's own sign-in proxy, and only for a Google account with access to
+the project. The machine has no Google permissions of its own, so breaking into it opens nothing else, and
+it may only reach out to the web. A new project also comes with a network called `default` that lets remote
+login in from everywhere. Nothing uses it, so remove it:
 
 ```bash
-gcloud compute firewall-rules delete default-allow-ssh default-allow-rdp
+gcloud compute firewall-rules delete $(gcloud compute firewall-rules list --filter=network:default --format='value(name)')
+```
+```bash
+gcloud compute networks delete default
 ```
 
 Then a daily copy of the whole disk, kept for a week:
@@ -94,13 +126,8 @@ Then, on the VM:
 tar xzf meldworld-server-amd64.tar.gz && sudo meldworld-server/install.sh
 ```
 
-The first run installs Docker, turns on automatic security updates, and stops to ask who may connect:
-`MELD_ALLOWED` in `/opt/meldworld/meld.env`. Put your own address there, and your friends', with spaces
-between. Each person finds theirs at a site such as `ifconfig.me`. A phone on mobile data changes address
-often, so use Wi-Fi until the server is open.
-
-Run the same `install.sh` line again and the server starts. `https://play.meldworld.net/v1/healthz` should
-answer from anywhere. A downloaded game already has the name in its **Server** box, so a name and password
+It installs Docker, turns on automatic security updates and starts the server.
+`https://play.meldworld.net/v1/healthz` should answer from anywhere. A downloaded game already has the name in its **Server** box, so a name and password
 are all anybody types.
 
 ## Updating
@@ -109,9 +136,18 @@ Say so in the game's chat first: **every run in progress ends.** Accounts and ba
 Repeat step 3, then the `tar` line from step 4. It backs up, saves what is waiting, stops the old server
 and starts the new one.
 
+**Games already downloaded have to keep working, or be told they are too old.** `make host-package` says
+when the messages have changed since the last release. If that release could not play on the new server,
+raise `PROTOCOL` in `shared/meld-proto/src/lib.rs`, and release the game and update the server together:
+older games are then told to download the new one.
+
 To go back, check out the older version, and pack and install that the same way.
 
 After changing `meld.env`, run `sudo /opt/meldworld/install.sh`.
+
+**Run that same line once a month too.** Debian updates itself, and restarts at 09:30 UTC on a day an
+update needs it, which ends every run in progress. The web server and the database are updated only by
+that line.
 
 ## Backups
 

@@ -11,7 +11,7 @@ mod watch;
 
 use axum::routing::get;
 use axum::Router;
-use meld_api::{ApiState, Carried, Dirty, Sessions, Tickets, WorldBoard};
+use meld_api::{ApiState, Carried, Dirty, Door, Sessions, Tickets, WorldBoard};
 use meld_db::Db;
 use tower_http::cors::CorsLayer;
 
@@ -55,6 +55,10 @@ pub(crate) const APOTHECARY_SHELF: &[&str] =
 /// Connect the DB, spawn the game loop, and assemble the combined router
 /// (`/v1/*` HTTP API + `/v1/realtime` WebSocket).
 pub async fn build(config: &Config) -> Result<Built, String> {
+    build_behind(config, Door::from_env(&config.balance.auth)).await
+}
+
+async fn build_behind(config: &Config, door: Door) -> Result<Built, String> {
     let balance = config.balance.clone();
     let db = Db::connect(&config.database_url, balance.auth.bcrypt_cost)
         .await
@@ -96,6 +100,7 @@ pub async fn build(config: &Config) -> Result<Built, String> {
         gear_dirty: gear_dirty.clone(),
         carried: carried.clone(),
         guild_dirty: guild_dirty.clone(),
+        door,
     });
 
     // Realtime gateway.
@@ -207,5 +212,102 @@ mod tests {
         stop.send(()).unwrap();
         let ended = tokio::time::timeout(std::time::Duration::from_secs(5), serving).await;
         assert_eq!(ended.expect("it stops promptly").unwrap(), Ok(()));
+    }
+
+    fn quick() -> meld_balance::Balance {
+        let mut balance = meld_balance::Balance::load_default().unwrap();
+        balance.auth.bcrypt_cost = 4;
+        balance
+    }
+
+    async fn public(balance: meld_balance::Balance, takes_new_accounts: bool) -> Router {
+        let door = Door::watched(&balance.auth, takes_new_accounts);
+        let config = Config {
+            bind_addr: "127.0.0.1:0".into(),
+            database_url: "memory://door".into(),
+            balance: std::sync::Arc::new(balance),
+        };
+        build_behind(&config, door).await.unwrap().router
+    }
+
+    /// The status, and what the login screen shows.
+    async fn ask(to: &Router, what: &str, name: &str, password: &str, headers: &[(&str, &str)]) -> (u16, String) {
+        use tower::ServiceExt as _;
+        let body = serde_json::json!({ "username": name, "password": password }).to_string();
+        let mut request = axum::http::Request::post(format!("/v1/auth/{what}")).header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let reply = to.clone().oneshot(request.body(axum::body::Body::from(body)).unwrap()).await.unwrap();
+        let status = reply.status().as_u16();
+        let body = axum::body::to_bytes(reply.into_body(), 1 << 20).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        (status, body["error"]["message"].as_str().unwrap_or_default().to_string())
+    }
+
+    fn password() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    const HERE: (&str, &str) = ("x-forwarded-for", "203.0.113.7");
+    const ELSEWHERE: (&str, &str) = ("x-forwarded-for", "203.0.113.8");
+
+    #[tokio::test]
+    async fn one_address_makes_only_so_many_accounts() {
+        let balance = quick();
+        let most = balance.auth.new_accounts_per_address;
+        let server = public(balance, true).await;
+        let right = password();
+        for n in 0..most {
+            assert_eq!(ask(&server, "register", &format!("ember_{n}"), &right, &[HERE]).await.0, 201);
+            assert_eq!(ask(&server, "register", "ember_0", &right, &[HERE]).await.0, 409, "coming back is not a new account");
+        }
+        let (status, words) = ask(&server, "register", "one_more", &right, &[HERE]).await;
+        assert_eq!((status, words.as_str()), (429, "Too many new accounts from here today. Try again tomorrow."));
+        let forged = ("x-forwarded-for", "198.51.100.1, 203.0.113.7");
+        assert_eq!(ask(&server, "register", "one_more", &right, &[forged]).await.0, 429);
+        assert_eq!(ask(&server, "register", "ember_0", &right, &[HERE]).await.0, 409, "who has an account can still sign in");
+        assert_eq!(ask(&server, "register", "one_more", &right, &[ELSEWHERE]).await.0, 201);
+    }
+
+    #[tokio::test]
+    async fn one_address_guesses_only_so_many_passwords_even_all_at_once() {
+        let balance = quick();
+        let most = balance.auth.wrong_passwords_per_address;
+        let server = public(balance, true).await;
+        let (right, wrong) = (password(), password());
+        ask(&server, "register", "ember", &right, &[ELSEWHERE]).await;
+        for _ in 0..most + 1 {
+            assert_eq!(ask(&server, "login", "ember", &right, &[HERE]).await.0, 200, "a right password is not a guess");
+        }
+        let tries = (0..most * 2).map(|_| ask(&server, "login", "ember", &wrong, &[HERE]));
+        let answers = futures_util::future::join_all(tries).await;
+        assert_eq!(answers.iter().filter(|a| a.0 == 401).count(), most);
+        assert_eq!(answers.iter().filter(|a| a.0 == 429).count(), most);
+        assert_eq!(ask(&server, "login", "ember", &right, &[HERE]).await.1, "Too many wrong passwords. Wait a few minutes.");
+        assert_eq!(ask(&server, "login", "ember", &right, &[ELSEWHERE]).await.0, 200);
+    }
+
+    #[tokio::test]
+    async fn closing_sign_up_turns_away_only_new_names() {
+        let server = public(quick(), false).await;
+        let right = password();
+        let (status, words) = ask(&server, "register", "ember", &right, &[HERE]).await;
+        assert_eq!((status, words.as_str()), (403, "This server is not taking new accounts."));
+    }
+
+    #[tokio::test]
+    async fn a_game_the_server_cannot_play_with_is_told_so() {
+        let server = public(quick(), true).await;
+        let right = password();
+        let (older, same, newer) =
+            [meld_proto::PROTOCOL - 1, meld_proto::PROTOCOL, meld_proto::PROTOCOL + 1].map(|n| n.to_string()).into();
+        for what in ["register", "login"] {
+            let old = ask(&server, what, "ember", &right, &[HERE, (meld_proto::PROTOCOL_HEADER, &older)]).await;
+            assert_eq!(old, (426, "This game is too old for the server. Download the new one.".into()));
+            let new = ask(&server, what, "ember", &right, &[HERE, (meld_proto::PROTOCOL_HEADER, &newer)]).await;
+            assert_eq!(new, (426, "This game is newer than the server. Try again later.".into()));
+        }
+        assert_eq!(ask(&server, "register", "ember", &right, &[HERE, (meld_proto::PROTOCOL_HEADER, &same)]).await.0, 201);
     }
 }

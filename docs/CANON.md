@@ -89,7 +89,7 @@ Use these exact terms (snake_case in wire/DB contexts, PascalCase for models).
 - Realtime protocol messages are named `<domain>.<verb_phrase>`, prefixed by direction: client→server messages documented under **C2S**, server→client under **S2C**. Domains: `session`, `world`, `movement`, `battle`, `social`, `run`.
 - Realtime envelope: `{ "type": string, "seq": u32, "ts": u64, "payload": object }`. `seq` is per-connection monotonic; server echoes client `seq` in acks.
 - HTTP API: REST, base path `/v1`, Bearer session-token auth issued by `/v1/auth/login` against username + bcrypt-verified password (D17). Standard error envelope: `{ "error": { "code": string, "message": string, "request_id": string } }`.
-- Canonical HTTP error codes: `validation_error` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `insufficient_funds` (409), `rate_limit_exceeded` (429), `internal` (500).
+- Canonical HTTP error codes: `validation_error` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `insufficient_funds` (409), `update_required` (426), `rate_limit_exceeded` (429), `internal` (500).
 
 ## §S. System Boundaries
 

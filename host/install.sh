@@ -20,6 +20,36 @@ if ! dpkg -s unattended-upgrades >/dev/null 2>&1; then
 fi
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' \
   > /etc/apt/apt.conf.d/20auto-upgrades
+# Some updates count for nothing until a restart. This one waits for the quiet hour after the backup,
+# and happens only when an update asked for it.
+printf 'Unattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-Time "09:30";\n' \
+  > /etc/apt/apt.conf.d/52meld-reboot
+
+# Google's sign-in proxy is the only way to remote login. This is for the day that rule is wrong.
+install -d -m 755 /etc/ssh/sshd_config.d
+printf 'PermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nX11Forwarding no\nAllowAgentForwarding no\nMaxAuthTries 3\n' \
+  > /etc/ssh/sshd_config.d/10-meld.conf
+if command -v sshd >/dev/null; then sshd -t && systemctl reload ssh; fi
+
+# Nothing here sends mail, looks for other machines nearby or is managed from Google's console.
+systemctl disable -q --now exim4 google-osconfig-agent serial-getty@ttyS0 2>/dev/null || true
+install -d -m 755 /etc/systemd/resolved.conf.d
+printf '[Resolve]\nLLMNR=no\nMulticastDNS=no\n' > /etc/systemd/resolved.conf.d/meld.conf
+if systemctl -q is-active systemd-resolved; then systemctl restart systemd-resolved; fi
+
+cat > /etc/sysctl.d/60-meld.conf <<'KERNEL'
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+kernel.unprivileged_bpf_disabled = 1
+net.core.bpf_jit_harden = 2
+kernel.yama.ptrace_scope = 2
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.tcp_syncookies = 1
+KERNEL
+sysctl -q --system >/dev/null
 
 # 1 GB of memory is tight, so give the machine somewhere to put what it is not using.
 if [ -z "$(swapon --noheadings --show)" ] && [ ! -e /swapfile ]; then
@@ -40,9 +70,6 @@ if [ ! -e "$HOME_DIR/meld.env" ]; then
   install -m 600 "$FROM/meld.env.example" "$HOME_DIR/meld.env"
   printf '\n# Made by install.sh. The database keeps the first one it was given, so do not change it.\nMELD_PGPASSWORD=%s\n' \
     "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" >> "$HOME_DIR/meld.env"
-  echo "Now say who may connect (MELD_ALLOWED), then run this again:"
-  echo "  sudo nano $HOME_DIR/meld.env"
-  exit 0
 fi
 
 if [ -n "$(docker ps -q -f name=^meld-postgres$)" ]; then

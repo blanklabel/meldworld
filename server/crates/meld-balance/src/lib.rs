@@ -661,6 +661,13 @@ pub struct Session {
 pub struct Auth {
     pub bcrypt_cost: u32,
     pub session_token_ttl_secs: i32,
+    pub new_accounts_per_address: usize,
+    pub new_accounts_window_secs: u64,
+    pub sign_ins_per_address: usize,
+    pub wrong_passwords_per_address: usize,
+    pub sign_in_window_secs: u64,
+    pub passwords_at_once: usize,
+    pub password_wait_secs: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

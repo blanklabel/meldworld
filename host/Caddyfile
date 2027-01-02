@@ -1,7 +1,22 @@
 # Caddy gets the certificate for MELD_SITE and renews it by itself.
+{
+	# The settings page Caddy opens to itself by default.
+	admin off
+	servers {
+		# Not HTTP/3: it needs UDP, which the firewall does not let in.
+		protocols h1 h2
+		# A caller who sends slowly on purpose does not get to hold a place.
+		timeouts {
+			read_header 10s
+			read_body 10s
+		}
+		max_header_size 16KB
+	}
+}
+
 {$MELD_SITE} {
-	# Anybody who can reach the server can make an account, so only the addresses in
-	# MELD_ALLOWED get in. The health check stays open for a free uptime checker.
+	# Only the addresses in MELD_ALLOWED get in, which is everybody unless meld.env says
+	# otherwise. The health check stays open for a free uptime checker.
 	@stranger {
 		not remote_ip {$MELD_ALLOWED}
 		not path /v1/healthz
@@ -10,5 +25,15 @@
 	header @stranger Content-Type application/json
 	respond @stranger `{"error":{"code":"forbidden","message":"This server is not open to you yet."}}` 403
 
+	# Browsers only ever come back encrypted, and nobody is told what runs here.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+		-Via
+	}
+	request_body {
+		max_size 256KB
+	}
 	reverse_proxy server:8080
 }

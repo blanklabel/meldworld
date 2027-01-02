@@ -69,6 +69,14 @@ pub use envelope::{Envelope, RawEnvelope};
 /// mints them with `uuid::Uuid::now_v7()`.
 pub type Id = String;
 
+/// Which games and servers can play together (`SC-36`). Add one when a game already downloaded could
+/// not play on the new server: a message or field it needs is gone or means something else, or a
+/// new one it cannot read will reach it. `make host-package` says when to look.
+pub const PROTOCOL: u32 = 1;
+
+/// The header the game says its [`PROTOCOL`] in when it signs up or signs in.
+pub const PROTOCOL_HEADER: &str = "x-meld-protocol";
+
 /// Unix milliseconds UTC — the realtime timestamp type (CANON.md §I).
 pub type UnixMillis = u64;
 

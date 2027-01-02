@@ -2690,6 +2690,17 @@ impl Db {
         }
     }
 
+    pub async fn is_name_taken(&self, username: &str) -> Result<bool, DbError> {
+        Ok(match &self.backend {
+            Backend::Pg(pool) => sqlx::query("SELECT 1 FROM players WHERE username = $1")
+                .bind(username)
+                .fetch_optional(pool)
+                .await?
+                .is_some(),
+            Backend::Mem(m) => m.lock().unwrap().players.values().any(|p| p.username == username),
+        })
+    }
+
     /// Create an account (+ empty Vault + a starting blue-chest weapon). Hashes
     /// the password with bcrypt; the plaintext is dropped here and never stored.
     /// `Conflict` on dup username. All rows commit together.
