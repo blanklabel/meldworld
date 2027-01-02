@@ -62,7 +62,10 @@ beside it as files. `client/scripts/build_android.sh` makes the APK from the `me
 which lists its own dependencies, so a new one in `meld-client` goes there too.
 `client/scripts/build_ios.sh sim|device` makes an app for the simulator or an unsigned `.ipa`, which a
 phone refuses until it is signed. A crate with no phone support belongs in `meld-client`'s
-`cfg(not(any(target_os = "android", target_os = "ios")))` list. With no name or password, Play
+`cfg(not(any(target_os = "android", target_os = "ios")))` list. A phone's graphics driver can quit the app
+while it compiles a shader, and no build or test here shows it: a PowerVR chip (Pixel 10 and later) is spared Bevy's
+occlusion culling for that ([`phone_gpu.rs`](../../client/crates/meld-client/src/phone_gpu.rs), `SC-37`), so run the
+APK on a phone before a release, and read `adb logcat` for `Fatal signal`. With no name or password, Play
 starts as a guest on the phone's own server, unless somebody typed in another one. A phone's keyboard comes up only for a box marked
 `TypingBox` ([`phone_keys.rs`](../../client/crates/meld-client/src/phone_keys.rs), `SC-31`), which also keeps the box
 above the keyboard and turns what is written into keys, so a new box needs the marker and no more.
