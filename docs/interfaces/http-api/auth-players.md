@@ -54,7 +54,9 @@ Creates a new player account. The new account starts with `explorer` unlocked (t
 | Status | Error code | Condition |
 |--------|------------|-----------|
 | 400 | `validation_error` | Username or password missing, or failing length/pattern constraints (username 3–20 chars `^[a-zA-Z0-9_]+$`; password 8–128 chars). |
-| 409 | `conflict` | Username already taken. |
+| 403 | `forbidden` | The server is not taking new accounts (`MELD_SIGNUP=closed`). |
+| 409 | `conflict` | Username already taken. Checked before the two limits, so it never counts as a new account. |
+| 429 | `rate_limit_exceeded` | On a public server (`SC-35`): this address has made `new_accounts_per_address` accounts in a day, or passwords are queued for too long. |
 
 **Example — success**
 
@@ -112,6 +114,7 @@ Authenticates a player (bcrypt verification of the submitted password against th
 | Status | Error code | Condition |
 |--------|------------|-----------|
 | 400 | `validation_error` | Username or password missing. |
+| 429 | `rate_limit_exceeded` | On a public server (`SC-35`): this address has sent `wrong_passwords_per_address` wrong passwords, or `sign_ins_per_address` sign-ins of any kind, in 15 minutes; or passwords are queued for too long. |
 | 401 | `unauthorized` | Username not registered **or** password incorrect — the identical status, code, and message for both, to prevent account enumeration. |
 
 **Example — success**

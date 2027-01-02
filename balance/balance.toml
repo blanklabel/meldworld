@@ -41,6 +41,15 @@ bounty_days = 7                    # [TUNABLE] then what nobody earned goes back
 [auth]
 bcrypt_cost = 12                 # CANON D17
 session_token_ttl_secs = 86400   # 24h
+# SC-35: only a server run with MELD_PUBLIC=1 holds anybody to the rest. Homes and phone networks
+# share an address, so these leave room for several people behind one. [TUNABLE]
+new_accounts_per_address = 10
+new_accounts_window_secs = 86400
+sign_ins_per_address = 60
+wrong_passwords_per_address = 15
+sign_in_window_secs = 900
+passwords_at_once = 1            # the free Google machine has a quarter of a processor
+password_wait_secs = 10
 
 [world]
 chunk_size = 64                  # CANON §G Chunk (64x64)

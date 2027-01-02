@@ -6,6 +6,7 @@
 //! (60 s). Both live here so the gateway (which depends on this crate) validates
 //! against the same state.
 
+mod door;
 mod guilds;
 mod selling;
 pub mod tokens;
@@ -17,6 +18,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use door::Count;
 use meld_db::{Db, DbError, EquipResult, PlayerRow};
 use meld_proto::enums::CharacterClass;
 use meld_proto::http::*;
@@ -24,6 +26,7 @@ use meld_proto::limits;
 use meld_proto::materials as mat;
 use uuid::Uuid;
 
+pub use door::Door;
 pub use guilds::ladder as guild_ladder;
 pub use tokens::{Carried, Dirty, Sessions, Tickets, WorldBoard};
 
@@ -52,6 +55,7 @@ pub struct ApiState {
     pub carried: Carried,
     /// The same, for everybody a change to a guild touched (SOC-2).
     pub guild_dirty: Dirty,
+    pub door: Door,
 }
 
 pub fn router(state: ApiState) -> Router {
@@ -116,8 +120,10 @@ async fn healthz() -> impl IntoResponse {
 
 async fn register(
     State(st): State<ApiState>,
+    headers: HeaderMap,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Response, ApiReject> {
+    door::same_protocol(&headers)?;
     if !limits::is_valid_username(&req.username) {
         return Err(ApiReject::validation(
             "Username must be 3–20 chars of [a-zA-Z0-9_].",
@@ -126,7 +132,21 @@ async fn register(
     if !limits::is_valid_password(&req.password) {
         return Err(ApiReject::validation("Password must be 8–128 chars."));
     }
-    match st.db.register(&req.username, &req.password).await {
+    // The game asks for an account every time it signs in, so a name that is taken comes first
+    // and costs nothing.
+    if st.db.is_name_taken(&req.username).await.map_err(ApiReject::internal)? {
+        return Err(ApiReject::name_taken(&req.username));
+    }
+    st.door.takes_new_accounts()?;
+    st.door.count(Count::NewAccount, &headers)?;
+    let made = {
+        let _turn = st.door.turn().await.inspect_err(|_| st.door.forgive(Count::NewAccount, &headers))?;
+        st.db.register(&req.username, &req.password).await
+    };
+    if made.is_err() {
+        st.door.forgive(Count::NewAccount, &headers);
+    }
+    match made {
         Ok(row) => {
             fill_the_purse(&st.db, &st.balance, row.player_id).await.map_err(ApiReject::internal)?;
             Ok((
@@ -137,11 +157,7 @@ async fn register(
             )
                 .into_response())
         }
-        Err(DbError::Conflict) => Err(ApiReject::new(
-            StatusCode::CONFLICT,
-            "conflict",
-            format!("Username '{}' is already taken.", req.username),
-        )),
+        Err(DbError::Conflict) => Err(ApiReject::name_taken(&req.username)),
         Err(e) => Err(ApiReject::internal(e)),
     }
 }
@@ -176,13 +192,24 @@ async fn fill_the_purse(db: &Db, balance: &meld_balance::Balance, player: Uuid) 
 
 async fn login(
     State(st): State<ApiState>,
+    headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, ApiReject> {
+    door::same_protocol(&headers)?;
     if req.username.is_empty() || req.password.is_empty() {
         return Err(ApiReject::validation("Username and password are required."));
     }
+    st.door.count(Count::SignIn, &headers)?;
+    st.door.count(Count::WrongPassword, &headers)?;
+    let found = {
+        let _turn = st.door.turn().await.inspect_err(|_| st.door.forgive(Count::WrongPassword, &headers))?;
+        st.db.verify_login(&req.username, &req.password).await
+    };
+    if !matches!(found, Ok(None)) {
+        st.door.forgive(Count::WrongPassword, &headers);
+    }
     // Identical response for unknown-username and wrong-password (D17, M1.9).
-    let row = match st.db.verify_login(&req.username, &req.password).await {
+    let row = match found {
         Ok(Some(row)) => row,
         Ok(None) => return Err(ApiReject::unauthorized_login()),
         Err(e) => return Err(ApiReject::internal(e)),
@@ -2712,6 +2739,9 @@ impl ApiReject {
             "unauthorized",
             "Invalid username or password.",
         )
+    }
+    fn name_taken(name: &str) -> Self {
+        Self::new(StatusCode::CONFLICT, "conflict", format!("Username '{name}' is already taken."))
     }
     fn internal(err: impl std::fmt::Display) -> Self {
         // Log server-side; never leak details to the client.

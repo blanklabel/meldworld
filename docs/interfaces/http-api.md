@@ -32,6 +32,7 @@ These errors can occur on any endpoint unless noted otherwise. The canonical cod
 | 404 | `not_found` | Resource with the given ID does not exist, or is not visible to the caller. |
 | 409 | `conflict` | The request conflicts with current resource state (e.g. listing already sold, slot occupied, hub not cleared). |
 | 409 | `insufficient_funds` | The caller's Vault chits cannot cover the required amount. |
+| 426 | `update_required` | Sign-up and sign-in only: the game's `X-Meld-Protocol` is not the server's (`meld_proto::PROTOCOL`, `SC-36`). A caller that sends none is let in. |
 | 429 | `rate_limit_exceeded` | Request rate exceeds the allowed limit. |
 | 500 | `internal` | Unexpected server error. Safe to retry with backoff. |
 

@@ -1,7 +1,8 @@
 # A public server
 
-> **Status: proposal (SC-21).** Nothing here is bought or signed up for. The server is packed for a
-> Google VM ([`hosting.md`](../hosting.md)). It needs four choices from Don, listed next. Prices were read from each host's own page on
+> **Status: decided (SC-21).** Don chose a Google VM in the `meldworld` project under `don@golem.team`,
+> and sign-up open to anybody with limits instead of invite codes (2027-01-02). How to run it:
+> [`hosting.md`](../hosting.md). Prices were read from each host's own page on
 > 2026-12-30, in US dollars before tax.
 
 ## What to choose
@@ -121,12 +122,12 @@ In order. The first three are needed for any option but A.
    screen has a Server box, which a downloaded game remembers. It starts at
    `play.meldworld.net` (SC-33), and phones can type in it (SC-31).
 2. **Pack the server** (SC-32, done): [`hosting.md`](../hosting.md). An update stops the old copy before
-   the new one starts, and strangers are turned away until step 3 is built.
-3. **Close the open doors.** Today anybody who can reach the server can make accounts, and nothing
-   slows down password guessing. Add invite codes and a limit on attempts.
+   the new one starts.
+3. **Close the open doors** (SC-35, done). New accounts and password guesses are limited for each
+   address, and sign-up can be closed. There are no invite codes.
 4. **A dropped connection keeps its run** (SC-18). Without it, a phone that loses signal loses the dive.
-5. **Turn away an old game politely.** Nothing compares versions today, so an old download would
-   connect and misbehave after an update. It should be told to update.
+5. **Turn away an old game politely** (SC-36, done). The game says which protocol it speaks when it
+   signs in, and one the server cannot play with is told to update.
 6. **Practice a restore.** Updating, backing up and restoring are written down and were each done in a
    stand-in machine on Don's Mac (SC-32). Do a restore once more on the real one.
 
@@ -135,7 +136,7 @@ Accounts have no email address, so today only somebody with the database could h
 
 ## Running it
 
-- **Setting up the Google VM:** use a personal Google account and billing, not a work one. Open only ports 80
+- **Setting up the Google VM:** use a project with nothing else in it. Open only ports 80
   and 443 to the internet, keep Postgres reachable from the machine alone, and turn on automatic security
   updates. Build the server elsewhere and copy it over; the free size is too small to compile it.
 - **Updating:** say so in the game's chat, wait for a quiet hour, then deploy. Runs in progress are lost.

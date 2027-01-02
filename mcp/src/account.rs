@@ -40,17 +40,34 @@ pub struct SignedIn {
     pub player_id: String,
 }
 
+/// What the server said about turning us away.
+async fn said(reply: reqwest::Response) -> String {
+    let status = reply.status();
+    let body: Value = reply.json().await.unwrap_or_default();
+    body["error"]["message"].as_str().map_or_else(|| format!("the server answered {status}"), String::from)
+}
+
 pub async fn sign_in(base: &str, name: &str, password: &str) -> Result<SignedIn, String> {
     let http = reqwest::Client::new();
     let creds = json!({ "username": name, "password": password });
-    http.post(format!("{base}/v1/auth/register"))
-        .json(&creds)
+    let post = |path: &str| {
+        http.post(format!("{base}/v1/auth/{path}"))
+            .header(meld_proto::PROTOCOL_HEADER, meld_proto::PROTOCOL)
+            .json(&creds)
+    };
+    let made = post("register")
         .send()
         .await
         .map_err(|_| format!("no Meldworld server answers at {base}. Is the game still running?"))?;
-    let reply = http.post(format!("{base}/v1/auth/login")).json(&creds).send().await.map_err(|e| format!("login: {e}"))?;
-    if !reply.status().is_success() {
+    if !made.status().is_success() && made.status() != reqwest::StatusCode::CONFLICT {
+        return Err(said(made).await);
+    }
+    let reply = post("login").send().await.map_err(|e| format!("login: {e}"))?;
+    if reply.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err(format!("'{name}' is somebody else's name on this server. Pick another."));
+    }
+    if !reply.status().is_success() {
+        return Err(said(reply).await);
     }
     let login: Value = reply.json().await.map_err(|e| format!("login body: {e}"))?;
     let ticket = login["realtime_ticket"].as_str().ok_or("the server let us in without a ticket")?.to_string();

@@ -4882,6 +4882,14 @@ fn spawn_stores_fetch(base: &str, token: &str, guild: &str, before: Option<Strin
     });
 }
 
+/// What the server said about turning somebody away.
+fn refusal(resp: &ehttp::Response, what: &str) -> String {
+    resp.text()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .and_then(|v| v["error"]["message"].as_str().map(String::from))
+        .unwrap_or_else(|| format!("{what} failed (status {}).", resp.status))
+}
+
 /// Kick off register (idempotent) + login via `ehttp`; the result arrives on the
 /// returned channel, off a background thread.
 fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<LoginResult> {
@@ -4891,6 +4899,7 @@ fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<Log
 
     let mut reg = ehttp::Request::post(format!("{base}/v1/auth/register"), body.clone());
     reg.headers.insert("Content-Type", "application/json");
+    reg.headers.insert(meld_proto::PROTOCOL_HEADER, meld_proto::PROTOCOL.to_string());
 
     let login_url = format!("{base}/v1/auth/login");
     let server = base.to_string();
@@ -4902,12 +4911,7 @@ fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<Log
         match &reg_res {
             Ok(resp) if resp.status == 201 || resp.status == 409 => {}
             Ok(resp) => {
-                let msg = resp
-                    .text()
-                    .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
-                    .and_then(|v| v["error"]["message"].as_str().map(String::from))
-                    .unwrap_or_else(|| format!("Sign-up failed (status {}).", resp.status));
-                let _ = tx.send(Err(msg));
+                let _ = tx.send(Err(refusal(resp, "Sign-up")));
                 return;
             }
             Err(e) => {
@@ -4917,6 +4921,7 @@ fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<Log
         }
         let mut login = ehttp::Request::post(&login_url, body);
         login.headers.insert("Content-Type", "application/json");
+        login.headers.insert(meld_proto::PROTOCOL_HEADER, meld_proto::PROTOCOL.to_string());
         ehttp::fetch(login, move |res| {
             let result: LoginResult = match res {
                 Ok(resp) if resp.ok => match resp.text() {
@@ -4936,7 +4941,7 @@ fn spawn_login(base: &str, username: &str, password: &str) -> mpsc::Receiver<Log
                 // The account exists (register said 409/201) but login was rejected →
                 // the password is wrong. Anything else is an unexpected status.
                 Ok(resp) if resp.status == 401 => Err("wrong-password".into()),
-                Ok(resp) => Err(format!("login status {}", resp.status)),
+                Ok(resp) => Err(refusal(&resp, "Sign-in")),
                 Err(e) => Err(format!("login request: {e}")),
             };
             let _ = tx.send(result);

@@ -76,7 +76,9 @@ there as a guest when no name is typed. Autoplay and capture runs never read or 
 trusted, so a home-made one is refused.
 
 **The public server** is packed by `make host-package` from [`host/`](../../host/) and run as
-[`docs/hosting.md`](../hosting.md) says. It is closed to addresses not in `MELD_ALLOWED`, because
-sign-up has no limit yet. Asked to stop, the server ends without ending anybody's run as a death and
+[`docs/hosting.md`](../hosting.md) says. Anybody may make an account there, so many a day for each
+address (`SC-35`, `meld_api::door`). `MELD_PUBLIC=1` turns the limits on and trusts `X-Forwarded-For`, so
+set it only behind a web server. **A change a downloaded game could not read needs `PROTOCOL` raised**
+(`SC-36`), and the new game released with the server. Asked to stop, the server ends without ending anybody's run as a death and
 waits for what the loop queued to be saved, so a new write belongs in `DbWrite` or an awaited call,
 never in a loose `tokio::spawn`.
