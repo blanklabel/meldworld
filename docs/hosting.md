@@ -19,6 +19,8 @@ files are in [`host/`](../host/).
 - A Google Cloud project for the game alone, with billing on. Ours is `meldworld`, under
   `don@golem.team`. Set a budget with emails at $10 and $20 under Billing → Budgets. It warns you; it
   does not stop anything.
+- **Two-step sign-in on that Google account**, with a passkey or a security key. Whoever holds the account
+  holds the server.
 - On this Mac: Docker running, and `gcloud` signed in to that account. Run this first in every terminal
   you use, so nothing lands in another project:
 
@@ -142,6 +144,10 @@ older games are then told to download the new one.
 To go back, check out the older version, and pack and install that the same way.
 
 After changing `meld.env`, run `sudo /opt/meldworld/install.sh`.
+
+**Run that same line once a month too.** Debian updates itself, and restarts at 09:30 UTC on a day an
+update needs it, which ends every run in progress. The web server and the database are updated only by
+that line.
 
 ## Backups
 
