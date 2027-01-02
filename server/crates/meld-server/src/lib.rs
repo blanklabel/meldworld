@@ -245,6 +245,10 @@ mod tests {
         (status, body["error"]["message"].as_str().unwrap_or_default().to_string())
     }
 
+    fn password() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
     const HERE: (&str, &str) = ("x-forwarded-for", "203.0.113.7");
     const ELSEWHERE: (&str, &str) = ("x-forwarded-for", "203.0.113.8");
 
@@ -253,16 +257,17 @@ mod tests {
         let balance = quick();
         let most = balance.auth.new_accounts_per_address;
         let server = public(balance, true).await;
+        let right = password();
         for n in 0..most {
-            assert_eq!(ask(&server, "register", &format!("ember_{n}"), "password1", &[HERE]).await.0, 201);
-            assert_eq!(ask(&server, "register", "ember_0", "password1", &[HERE]).await.0, 409, "coming back is not a new account");
+            assert_eq!(ask(&server, "register", &format!("ember_{n}"), &right, &[HERE]).await.0, 201);
+            assert_eq!(ask(&server, "register", "ember_0", &right, &[HERE]).await.0, 409, "coming back is not a new account");
         }
-        let (status, words) = ask(&server, "register", "one_more", "password1", &[HERE]).await;
+        let (status, words) = ask(&server, "register", "one_more", &right, &[HERE]).await;
         assert_eq!((status, words.as_str()), (429, "Too many new accounts from here today. Try again tomorrow."));
         let forged = ("x-forwarded-for", "198.51.100.1, 203.0.113.7");
-        assert_eq!(ask(&server, "register", "one_more", "password1", &[forged]).await.0, 429);
-        assert_eq!(ask(&server, "register", "ember_0", "password1", &[HERE]).await.0, 409, "who has an account can still sign in");
-        assert_eq!(ask(&server, "register", "one_more", "password1", &[ELSEWHERE]).await.0, 201);
+        assert_eq!(ask(&server, "register", "one_more", &right, &[forged]).await.0, 429);
+        assert_eq!(ask(&server, "register", "ember_0", &right, &[HERE]).await.0, 409, "who has an account can still sign in");
+        assert_eq!(ask(&server, "register", "one_more", &right, &[ELSEWHERE]).await.0, 201);
     }
 
     #[tokio::test]
@@ -270,36 +275,39 @@ mod tests {
         let balance = quick();
         let most = balance.auth.wrong_passwords_per_address;
         let server = public(balance, true).await;
-        ask(&server, "register", "ember", "password1", &[ELSEWHERE]).await;
+        let (right, wrong) = (password(), password());
+        ask(&server, "register", "ember", &right, &[ELSEWHERE]).await;
         for _ in 0..most + 1 {
-            assert_eq!(ask(&server, "login", "ember", "password1", &[HERE]).await.0, 200, "a right password is not a guess");
+            assert_eq!(ask(&server, "login", "ember", &right, &[HERE]).await.0, 200, "a right password is not a guess");
         }
-        let tries = (0..most * 2).map(|_| ask(&server, "login", "ember", "password2", &[HERE]));
+        let tries = (0..most * 2).map(|_| ask(&server, "login", "ember", &wrong, &[HERE]));
         let answers = futures_util::future::join_all(tries).await;
         assert_eq!(answers.iter().filter(|a| a.0 == 401).count(), most);
         assert_eq!(answers.iter().filter(|a| a.0 == 429).count(), most);
-        assert_eq!(ask(&server, "login", "ember", "password1", &[HERE]).await.1, "Too many wrong passwords. Wait a few minutes.");
-        assert_eq!(ask(&server, "login", "ember", "password1", &[ELSEWHERE]).await.0, 200);
+        assert_eq!(ask(&server, "login", "ember", &right, &[HERE]).await.1, "Too many wrong passwords. Wait a few minutes.");
+        assert_eq!(ask(&server, "login", "ember", &right, &[ELSEWHERE]).await.0, 200);
     }
 
     #[tokio::test]
     async fn closing_sign_up_turns_away_only_new_names() {
         let server = public(quick(), false).await;
-        let (status, words) = ask(&server, "register", "ember", "password1", &[HERE]).await;
+        let right = password();
+        let (status, words) = ask(&server, "register", "ember", &right, &[HERE]).await;
         assert_eq!((status, words.as_str()), (403, "This server is not taking new accounts."));
     }
 
     #[tokio::test]
     async fn a_game_the_server_cannot_play_with_is_told_so() {
         let server = public(quick(), true).await;
+        let right = password();
         let (older, same, newer) =
             [meld_proto::PROTOCOL - 1, meld_proto::PROTOCOL, meld_proto::PROTOCOL + 1].map(|n| n.to_string()).into();
         for what in ["register", "login"] {
-            let old = ask(&server, what, "ember", "password1", &[HERE, (meld_proto::PROTOCOL_HEADER, &older)]).await;
+            let old = ask(&server, what, "ember", &right, &[HERE, (meld_proto::PROTOCOL_HEADER, &older)]).await;
             assert_eq!(old, (426, "This game is too old for the server. Download the new one.".into()));
-            let new = ask(&server, what, "ember", "password1", &[HERE, (meld_proto::PROTOCOL_HEADER, &newer)]).await;
+            let new = ask(&server, what, "ember", &right, &[HERE, (meld_proto::PROTOCOL_HEADER, &newer)]).await;
             assert_eq!(new, (426, "This game is newer than the server. Try again later.".into()));
         }
-        assert_eq!(ask(&server, "register", "ember", "password1", &[HERE, (meld_proto::PROTOCOL_HEADER, &same)]).await.0, 201);
+        assert_eq!(ask(&server, "register", "ember", &right, &[HERE, (meld_proto::PROTOCOL_HEADER, &same)]).await.0, 201);
     }
 }

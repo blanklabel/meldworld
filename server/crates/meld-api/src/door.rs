@@ -19,10 +19,12 @@ use crate::ApiReject;
 #[derive(Clone, Default)]
 pub struct Door(Option<Arc<Watch>>);
 
+type Who = (Count, Option<IpAddr>);
+
 struct Watch {
     limits: Auth,
     takes_new_accounts: bool,
-    seen: Mutex<HashMap<(Count, Option<IpAddr>), Vec<Instant>>>,
+    seen: Mutex<HashMap<Who, Vec<Instant>>>,
     hashing: Semaphore,
 }
 

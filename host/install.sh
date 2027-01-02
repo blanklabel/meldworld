@@ -31,6 +31,12 @@ printf 'PermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthenticat
   > /etc/ssh/sshd_config.d/10-meld.conf
 if command -v sshd >/dev/null; then sshd -t && systemctl reload ssh; fi
 
+# Nothing here sends mail, looks for other machines nearby or is managed from Google's console.
+systemctl disable -q --now exim4 google-osconfig-agent serial-getty@ttyS0 2>/dev/null || true
+install -d -m 755 /etc/systemd/resolved.conf.d
+printf '[Resolve]\nLLMNR=no\nMulticastDNS=no\n' > /etc/systemd/resolved.conf.d/meld.conf
+if systemctl -q is-active systemd-resolved; then systemctl restart systemd-resolved; fi
+
 cat > /etc/sysctl.d/60-meld.conf <<'KERNEL'
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
